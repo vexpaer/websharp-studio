@@ -1,0 +1,23 @@
+name: Build & Verify Web# Studio
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g pnpm@11.5.0
+      - run: pnpm install
+      - run: pnpm build
+      - run: pnpm exec playwright install chromium --no-shell
+      - run: node tests/quest.mjs
+      - run: node tests/agent-ux.mjs
+      - run: node tests/code-agent.mjs
+      - run: node tests/ppt-save.mjs
+      - run: APP=agent node tests/studio.mjs && APP=word node tests/studio.mjs && APP=ppt node tests/studio.mjs
