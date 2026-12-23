@@ -112,8 +112,15 @@ try {
   await page.screenshot({ path: "dist/qa/agent-codex-popover.png" });
   await page.keyboard.press("Escape");
 
-  // Verify live /command recognition highlight chip while typing
+  // Verify live /command recognition highlight chip while typing (/swarm & /cu)
   const textarea = page.locator(".composer textarea");
+  await textarea.fill("/cu 打开记事本");
+  await page.locator(".cmdInlineMark").waitFor();
+  assert.match(await page.locator(".cmdInlineMark").innerText(), /\/cu/);
+  assert.match(
+    await page.locator(".recognizedCmdDesc").innerText(),
+    /Codex Computer Use/,
+  );
   await textarea.fill("/swarm hello");
   await page.locator(".cmdInlineMark").waitFor();
   assert.match(await page.locator(".cmdInlineMark").innerText(), /\/swarm/);
@@ -417,7 +424,7 @@ try {
 
   // Verify Computer Use section in Permissions tab
   await page.locator(".settingsNav button", { hasText: "权限与安全" }).click();
-  await page.getByText("桌面键鼠与视觉自动化").waitFor();
+  await page.getByText("桌面接管与视觉自动化").waitFor();
   await page.getByText("OS 沙箱（需切换无沙箱）").waitFor();
 
   await page.locator(".settingsNav button", { hasText: "存储与迁移" }).click();
