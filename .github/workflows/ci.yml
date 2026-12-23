@@ -16,9 +16,21 @@ jobs:
       - run: pnpm install
       - run: pnpm build
       - run: pnpm exec playwright install chromium --no-shell
+      - run: node --test tests/cu-worker.test.mjs
       - run: node tests/portal.mjs
       - run: node tests/quest.mjs
       - run: node tests/agent-ux.mjs
       - run: node tests/code-agent.mjs
       - run: node tests/ppt-save.mjs
       - run: APP=agent node tests/studio.mjs && APP=word node tests/studio.mjs && APP=ppt node tests/studio.mjs
+
+  cu-worker-windows:
+    name: Windows Computer Use Worker (PS 5.1 & pwsh 7)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/cu-worker.test.mjs
