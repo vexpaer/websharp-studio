@@ -458,6 +458,11 @@ export function Header({
             </a>
           );
         })}
+        <hr />
+        <a href="index.html">
+          <Globe color="currentColor" />
+          {t("Studio 导航首页", "Studio Home")}
+        </a>
       </Menu>
       {leading}
       <div className="headline">

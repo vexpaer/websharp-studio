@@ -6,7 +6,8 @@
   "packageManager": "pnpm@11.5.0",
   "scripts": {
     "build": "tsc && node build.mjs",
-    "test": "node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs",
+    "test": "node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs",
+    "test:portal": "node tests/portal.mjs",
     "test:quest": "node tests/quest.mjs",
     "test:agent": "node tests/agent-ux.mjs && node tests/code-agent.mjs"
   },

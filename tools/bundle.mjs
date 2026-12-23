@@ -15,6 +15,8 @@ const pageIcons = {
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="gp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b82ff"/><stop offset="1" stop-color="#6142d6"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#gp)"/><path d="M21 15h22a3 3 0 0 1 3 3v31l-14-8-14 8V18a3 3 0 0 1 3-3z" fill="none" stroke="#fff" stroke-width="3.8" stroke-linejoin="round"/><path d="M26 26h12M26 33h8" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>',
   quest:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="gq" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10b981"/><stop offset="1" stop-color="#047857"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#gq)"/><path d="M32 13 48 19v13c0 10.5-6.9 18.2-16 21-9.1-2.8-16-10.5-16-21V19l16-6z" fill="none" stroke="#fff" stroke-width="3.8" stroke-linejoin="round"/><path d="M24 32h16M32 24v16" stroke="#fff" stroke-width="3.8" stroke-linecap="round"/></svg>',
+  index:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#37352f"/><text x="32" y="41" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="25" font-weight="700" letter-spacing="-1.5">W#</text></svg>',
 };
 
 function faviconHref(page) {
@@ -55,12 +57,25 @@ export async function bundle(
   });
 }
 
-export function html(page, js, lang = "zh-CN") {
+export function html(
+  page,
+  js,
+  lang = "zh-CN",
+  { title, description } = {},
+) {
+  const pageTitle = title || "Web# · " + page;
+  const descTag = description
+    ? '<meta name="description" content="' +
+      description.replace(/"/g, "&quot;") +
+      '">'
+    : "";
   return (
     '<!doctype html><html lang="' +
     lang +
-    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="websharp" content="v2"><title>Web# · ' +
-    page +
+    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="websharp" content="v2">' +
+    descTag +
+    "<title>" +
+    pageTitle +
     '</title><link rel="icon" type="image/svg+xml" href="' +
     faviconHref(page) +
     '"><link rel="stylesheet" href="' +
