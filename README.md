@@ -42,4 +42,5 @@ pnpm test:agent
 - 核心运行时、浏览器扩展、SDK 与 AI Skill：**[vexpaer/WebSharp](https://github.com/vexpaer/WebSharp)**
 - 开发者迁移指南与 `SKILL.md`：[WebSharp/docs/guides/quickstart.md](https://github.com/vexpaer/WebSharp/blob/main/docs/guides/quickstart.md)
 - 未来原生浏览器与 3A GPU 架构蓝图：[WebSharp/FUTURE.md](https://github.com/vexpaer/WebSharp/blob/main/FUTURE.md)
+- 隐私政策（用于浏览器扩展商店上架与合规声明）：[https://vexpaer.cmd.page/websharp-studio/privacy.html](https://vexpaer.cmd.page/websharp-studio/privacy.html)
 - 详细应用说明：[docs/studio.md](docs/studio.md)

@@ -870,7 +870,7 @@ function StudioPortal() {
         </section>
 
         <footer className="ntFooter">
-          <span>Web# Studio · Protocol v2 · v0.3.1</span>
+          <span>Web# Studio · Protocol v2 · v0.3.2</span>
           <div className="ntFooterLinks">
             <a
               href="https://github.com/vexpaer/WebSharp"
@@ -887,6 +887,7 @@ function StudioPortal() {
               Studio Repo
             </a>
             <a href="quest.html">{t("权限试炼", "Permission Quest")}</a>
+            <a href="privacy.html">{t("隐私政策", "Privacy")}</a>
             <a href="WebSharp-Studio.zip" download="WebSharp-Studio.zip">
               WebSharp-Studio.zip
             </a>

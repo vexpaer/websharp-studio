@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Privacy Policy for Web# (WebSharp) Browser Extension, Local Runtime, and Web# Studio.">
+  <title>Privacy Policy · Web# (WebSharp)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%2337352f%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2241%22%20text-anchor%3D%22middle%22%20fill%3D%22%23ffffff%22%20font-family%3D%22Inter%2Csystem-ui%2Csans-serif%22%20font-size%3D%2225%22%20font-weight%3D%22700%22%20letter-spacing%3D%22-1.5%22%3EW%23%3C%2Ftext%3E%3C%2Fsvg%3E">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f7f7f5;
+      --text: #37352f;
+      --muted: #6b6b66;
+      --border: #e9e9e7;
+      --accent: #2383e2;
+      --green-bg: #eef7f0;
+      --green-fg: #1b6e3a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #191919;
+        --surface: #202020;
+        --text: #e6e6e4;
+        --muted: #9b9a97;
+        --border: #2f2f2f;
+        --accent: #529cca;
+        --green-bg: #1a2e22;
+        --green-fg: #6bd397;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .bar {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13.5px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .mark {
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--text);
+      color: var(--bg);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--muted);
+    }
+    .nav a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .nav a:hover {
+      color: var(--text);
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 44px 24px 72px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 32px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    .meta {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .callout {
+      padding: 16px 18px;
+      border-radius: 8px;
+      background: var(--green-bg);
+      color: var(--green-fg);
+      border: 1px solid color-mix(in srgb, var(--green-fg) 22%, transparent);
+      margin: 0 0 28px;
+      font-size: 14.5px;
+    }
+    .callout strong {
+      display: block;
+      margin-bottom: 4px;
+    }
+    section {
+      margin: 0 0 36px;
+    }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 20px;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+    }
+    h3 {
+      margin: 20px 0 6px;
+      font-size: 16px;
+      line-height: 1.4;
+    }
+    p {
+      margin: 0 0 12px;
+    }
+    ul {
+      margin: 0 0 14px;
+      padding-left: 22px;
+    }
+    li {
+      margin: 0 0 6px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    a {
+      color: var(--accent);
+    }
+    hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 44px 0;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    footer a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    footer a:hover {
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <a class="brand" href="index.html">
+        <span class="mark">W#</span>
+        <span>Web# Studio</span>
+      </a>
+      <nav class="nav" aria-label="Language and links">
+        <a href="#en">English</a>
+        <a href="#zh">简体中文</a>
+        <a href="index.html">Studio Portal</a>
+        <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article id="en" lang="en">
+      <h1>Web# Privacy Policy</h1>
+      <p class="meta">Applies to Web# (WebSharp) Browser Extension (Chrome, Edge, Firefox, Safari, Opera), Web# Local Runtime, and Web# Studio · Effective December 2026 · v0.3.2</p>
+
+      <div class="callout">
+        <strong>Short Summary: Zero Remote Data Collection</strong>
+        Web# does not collect, transmit, sell, or share any personal data, browsing history, page contents, cookies, credentials, or analytics telemetry. Everything stays strictly on your own computer.
+      </div>
+
+      <section>
+        <h2>1. Data We Collect</h2>
+        <p><strong>None.</strong> The Web# browser extension and local runtime operate completely offline on your local device. We do not operate any tracking server, crash collector, advertising SDK, or analytics service. In Firefox's manifest schema, the extension explicitly declares <code>data_collection_permissions: { required: ["none"] }</code>.</p>
+
+        <h2>2. Data Stored Locally on Your Device</h2>
+        <p>To enforce your security choices, the extension and local runtime store only local configuration on your machine:</p>
+        <ul>
+          <li><strong>Browser Extension Storage (<code>chrome.storage.local</code>)</strong>: Selected UI language preference and a local random session token used exclusively to authenticate communication with your local runtime over Native Messaging.</li>
+          <li><strong>Local Runtime Database (<code>state/positron.sqlite</code>)</strong>: Per-origin permission decisions (allowed/denied scopes, selected folders, sandbox mode, and local HTML file SHA-256 / Ed25519 identity records). You can inspect or revoke any permission anytime in the extension's Permission Center, or remove the file upon uninstall.</li>
+        </ul>
+
+        <h2>3. Why Permissions Are Requested</h2>
+        <ul>
+          <li><strong><code>nativeMessaging</code></strong>: Connects the extension strictly to the local Web# runtime binary (<code>dev.positron.runtime</code>) installed on your own computer.</li>
+          <li><strong>Host permissions (<code>https://*/*</code>, <code>file:///*</code>) and content script (<code>bridge.js</code>)</strong>: Allows any local HTML file or HTTPS web app that uses <code>@positron/sdk</code> to communicate with your local runtime without hardcoding domains. On ordinary websites that do not invoke Web#, the extension remains completely inactive and never reads, modifies, or transmits page content or browsing history.</li>
+          <li><strong><code>storage</code>, <code>alarms</code>, <code>scripting</code>, <code>webNavigation</code></strong>: Used solely for local settings, native connection keep-alive, and clearing per-tab detection indicators when you navigate to another page.</li>
+        </ul>
+
+        <h2>4. Explicit Consent &amp; OS Kernel Sandbox</h2>
+        <p>Websites never receive silent access to local files, commands, or network proxies. Every sensitive operation requires explicit user approval in the extension consent panel, and all sites run inside an OS kernel sandbox (Windows AppContainer, macOS Seatbelt, Linux Landlock) by default.</p>
+
+        <h2>5. User-Initiated Third-Party Connections</h2>
+        <p>Standalone web applications (such as Web# Studio's Agent app) may connect directly to third-party AI model APIs or services <em>only</em> when you explicitly configure an API key, OAuth session, or endpoint inside that app. Those requests go directly from your browser/runtime to the provider you chose; the Web# maintainers never receive your keys or prompts.</p>
+
+        <h2>6. Open Source &amp; Contact</h2>
+        <p>Web# is open source and auditable at <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> and <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a>. For privacy or security questions, please open an issue on GitHub.</p>
+      </section>
+    </article>
+
+    <hr>
+
+    <article id="zh" lang="zh-CN">
+      <h1>Web# 隐私政策</h1>
+      <p class="meta">适用于 Web#（WebSharp）浏览器扩展（Chrome / Edge / Firefox / Safari / Opera）、Web# 本机运行时与 Web# Studio · 2026 年 12 月生效 · v0.3.2</p>
+
+      <div class="callout">
+        <strong>一句话摘要：零远端数据收集</strong>
+        Web# 不收集、不上传、不出售也不共享任何个人数据、浏览历史、网页内容、Cookie、凭证或遥测统计。全部权限记录与状态仅保存在你自己的电脑本地。
+      </div>
+
+      <section>
+        <h2>1. 我们收集哪些数据</h2>
+        <p><strong>不收集任何数据。</strong> Web# 浏览器扩展与本机运行时完全在你自己的设备上离线工作，没有统计服务器、崩溃上报、广告 SDK 或行为追踪。在 Firefox 扩展清单中，本扩展明确声明 <code>data_collection_permissions: { required: ["none"] }</code>。</p>
+
+        <h2>2. 仅保存在本机的数据</h2>
+        <ul>
+          <li><strong>扩展本地存储（<code>chrome.storage.local</code>）</strong>：仅保存界面语言偏好，以及用于与本机运行时通过 Native Messaging 进行本地握手校验的随机令牌。</li>
+          <li><strong>本机运行时状态库（<code>state/positron.sqlite</code>）</strong>：仅保存你对各站点或本地 HTML 文件授予/拒绝的分类权限、选定目录范围、沙箱模式，以及本地 HTML 的 SHA-256 / Ed25519 身份记录。你随时可以在扩展「权限管理中心」撤销，或在卸载时一并清除。</li>
+        </ul>
+
+        <h2>3. 扩展申请权限的原因</h2>
+        <ul>
+          <li><strong><code>nativeMessaging</code></strong>：仅用于连接安装在你本机的 Web# 运行时进程（<code>dev.positron.runtime</code>）。</li>
+          <li><strong>站点访问权限（<code>https://*/*</code>、<code>file:///*</code>）与内容脚本（<code>bridge.js</code>）</strong>：用于让任意采用 <code>@positron/sdk</code> 的本地单文件 HTML 或 HTTPS Web 应用都能与本机运行时建立桥接，而无需写死域名。在未请求 Web# 的普通网页上，扩展保持完全静默，绝不读取、篡改或上传网页内容与浏览历史。</li>
+          <li><strong><code>storage</code>、<code>alarms</code>、<code>scripting</code>、<code>webNavigation</code></strong>：仅用于保存本地偏好、维持 Native Messaging 心跳，以及在标签页跳转时自动清除上一个页面的检测状态。</li>
+        </ul>
+
+        <h2>4. 显式授权与 OS 内核沙箱</h2>
+        <p>网页永远无法静默读写你的本地文件或执行系统命令。所有敏感操作都必须经你在扩展弹窗中明确确认，且所有站点默认运行在操作系统内核沙箱（Windows AppContainer / macOS Seatbelt / Linux Landlock）中。</p>
+
+        <h2>5. 由用户主动配置的第三方服务</h2>
+        <p>当你在 Web# Studio（例如 Agent 应用）中主动填写自己的模型 API Key、端点地址或进行 OAuth 登录时，相应请求由你的设备直接发往你所选择的第三方模型服务商，Web# 维护者不会接触或保存你的密钥与对话内容。</p>
+
+        <h2>6. 开源审计与联系</h2>
+        <p>Web# 全部源码开源透明，可在 <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> 与 <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a> 查阅与审计。如有任何隐私或安全疑问，请在 GitHub Issues 提出。</p>
+      </section>
+    </article>
+
+    <footer>
+      <span>Web# · Protocol v2 · v0.3.2</span>
+      <span>
+        <a href="index.html">Web# Studio Portal</a> ·
+        <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">vexpaer/WebSharp</a>
+      </span>
+    </footer>
+  </main>
+</body>
+</html>

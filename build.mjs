@@ -62,8 +62,9 @@ const studioZip = await studio.generateAsync({
 writeFileSync("release/Positron-Studio.zip", studioZip);
 writeFileSync("release/WebSharp-Studio.zip", studioZip);
 copyFileSync("release/WebSharp-Studio.zip", "dist/pages/WebSharp-Studio.zip");
+copyFileSync("src/privacy.html", "dist/pages/privacy.html");
 writeFileSync("dist/pages/.nojekyll", "");
 
 console.log(
-  `Built portal (index.html) + ${apps.length} standalone Web# Studio HTML apps -> release/WebSharp-Studio/ & dist/pages/`,
+  `Built portal (index.html) + privacy.html + ${apps.length} standalone Web# Studio HTML apps -> release/WebSharp-Studio/ & dist/pages/`,
 );

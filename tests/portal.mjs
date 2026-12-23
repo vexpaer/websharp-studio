@@ -15,6 +15,7 @@ try {
   // Verify dist/pages/ deployment artifact completeness
   for (const file of [
     "index.html",
+    "privacy.html",
     "agent.html",
     "code.html",
     "illustrator.html",
@@ -35,6 +36,10 @@ try {
   assert.match(indexHtml, /<meta name="websharp" content="v2">/);
   assert.match(indexHtml, /<meta name="description"/);
   assert.match(indexHtml, /<link rel="icon" type="image\/svg\+xml"/);
+  const privacyHtml = readFileSync(resolve("dist/pages/privacy.html"), "utf8");
+  assert.match(privacyHtml, /Web# Privacy Policy/);
+  assert.match(privacyHtml, /Web# 隐私政策/);
+  assert.match(privacyHtml, /data_collection_permissions/);
 
   // 1. Light mode (zh-CN) full interaction test + screenshot
   const page = await browser.newPage({
