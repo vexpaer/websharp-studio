@@ -44,3 +44,9 @@ pnpm test:agent
 - 未来原生浏览器与 3A GPU 架构蓝图：[WebSharp/FUTURE.md](https://github.com/vexpaer/WebSharp/blob/main/FUTURE.md)
 - 隐私政策（用于浏览器扩展商店上架与合规声明）：[https://vexpaer.cmd.page/websharp-studio/privacy.html](https://vexpaer.cmd.page/websharp-studio/privacy.html)
 - 详细应用说明：[docs/studio.md](docs/studio.md)
+
+## 安全与开源协议
+
+- **开源协议**：本项目基于 **[MIT License](LICENSE)** 开源。
+- **安全反馈**：请参阅 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密提交漏洞报告。
+
