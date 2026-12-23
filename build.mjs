@@ -16,7 +16,6 @@ const apps = [
 const studio = new JSZip();
 mkdirSync("dist/examples", { recursive: true });
 mkdirSync("dist/pages", { recursive: true });
-mkdirSync("release/Positron-Studio", { recursive: true });
 mkdirSync("release/WebSharp-Studio", { recursive: true });
 
 function buildSingleHtml(name, page) {
@@ -32,7 +31,6 @@ function buildSingleHtml(name, page) {
       () => "<style>" + css + "</style>",
     )
     .replace(/<script [^>]*><\/script>/, () => "<script>" + js + "</script>");
-  writeFileSync("release/Positron-Studio/" + name + ".html", single);
   writeFileSync("release/WebSharp-Studio/" + name + ".html", single);
   writeFileSync("dist/pages/" + name + ".html", single);
   studio.file(name + ".html", single);
@@ -59,7 +57,6 @@ const studioZip = await studio.generateAsync({
   type: "nodebuffer",
   compression: "DEFLATE",
 });
-writeFileSync("release/Positron-Studio.zip", studioZip);
 writeFileSync("release/WebSharp-Studio.zip", studioZip);
 copyFileSync("release/WebSharp-Studio.zip", "dist/pages/WebSharp-Studio.zip");
 copyFileSync("src/privacy.html", "dist/pages/privacy.html");

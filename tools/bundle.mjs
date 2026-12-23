@@ -35,7 +35,7 @@ export async function bundle(
     configFile: false,
     logLevel: "warn",
     resolve: {
-      alias: { "@positron/sdk": resolve("sdk/index.ts") },
+      alias: { "@websharp/sdk": resolve("sdk/index.ts") },
     },
     define: {
       ...define,

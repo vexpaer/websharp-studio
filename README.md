@@ -2,7 +2,7 @@
 
 > **在线体验（GitHub Pages · HTTPS）**：**[https://vexpaer.cmd.page/websharp-studio/](https://vexpaer.cmd.page/websharp-studio/)**
 
-官方单文件 HTML 应用套件，基于 **[Web#（原 Positron）](https://github.com/vexpaer/WebSharp)** 本地运行时底座构建。  
+官方单文件 HTML 应用套件，基于 **[Web#](https://github.com/vexpaer/WebSharp)** 本地运行时底座构建。  
 每一个应用都打包为**零 CDN、双击即可离线运行**的单个 `.html` 文件，并支持根据系统语言自动切换简体中文 / English。
 
 ## 应用矩阵（8 个单文件 HTML 应用）
@@ -26,8 +26,8 @@ pnpm build
 ```
 
 构建产物位于：
-- `release/WebSharp-Studio/*.html`（全部 8 个零 CDN 单文件 HTML，兼容镜像同步输出到 `release/Positron-Studio/`）
-- `release/WebSharp-Studio.zip`（与 `release/Positron-Studio.zip`）
+- `release/WebSharp-Studio/*.html`（全部 8 个零 CDN 单文件 HTML + 门户 `index.html`）
+- `release/WebSharp-Studio.zip`
 
 运行 Playwright 端到端测试：
 
@@ -45,8 +45,9 @@ pnpm test:agent
 - 隐私政策（用于浏览器扩展商店上架与合规声明）：[https://vexpaer.cmd.page/websharp-studio/privacy.html](https://vexpaer.cmd.page/websharp-studio/privacy.html)
 - 详细应用说明：[docs/studio.md](docs/studio.md)
 
-## 安全与开源协议
+## 版本管理、安全与开源协议
 
+- **版本规则**：与主仓库保持一致，自 **`0.1.0`** 起步，后续每次版本化更新按 **`0.1.(i+1)`** 递增（`0.1.0` → `0.1.1` → `0.1.2` → …）。
 - **开源协议**：本项目基于 **[MIT License](LICENSE)** 开源。
 - **安全反馈**：请参阅 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密提交漏洞报告。
 

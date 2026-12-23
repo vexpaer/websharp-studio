@@ -198,7 +198,7 @@
   <main>
     <article id="en" lang="en">
       <h1>Web# Privacy Policy</h1>
-      <p class="meta">Applies to Web# (WebSharp) Browser Extension (Chrome, Edge, Firefox, Safari, Opera), Web# Local Runtime, and Web# Studio · Effective December 2026 · v0.3.2</p>
+      <p class="meta">Applies to Web# (WebSharp) Browser Extension (Chrome, Edge, Firefox, Safari, Opera), Web# Local Runtime, and Web# Studio · Effective December 2026 · v0.1.0</p>
 
       <div class="callout">
         <strong>Short Summary: Zero Remote Data Collection</strong>
@@ -213,13 +213,13 @@
         <p>To enforce your security choices, the extension and local runtime store only local configuration on your machine:</p>
         <ul>
           <li><strong>Browser Extension Storage (<code>chrome.storage.local</code>)</strong>: Selected UI language preference and a local random session token used exclusively to authenticate communication with your local runtime over Native Messaging.</li>
-          <li><strong>Local Runtime Database (<code>state/positron.sqlite</code>)</strong>: Per-origin permission decisions (allowed/denied scopes, selected folders, sandbox mode, and local HTML file SHA-256 / Ed25519 identity records). You can inspect or revoke any permission anytime in the extension's Permission Center, or remove the file upon uninstall.</li>
+          <li><strong>Local Runtime Database (<code>state/websharp.sqlite</code>)</strong>: Per-origin permission decisions (allowed/denied scopes, selected folders, sandbox mode, and local HTML file SHA-256 / Ed25519 identity records). You can inspect or revoke any permission anytime in the extension's Permission Center, or remove the file upon uninstall.</li>
         </ul>
 
         <h2>3. Why Permissions Are Requested</h2>
         <ul>
-          <li><strong><code>nativeMessaging</code></strong>: Connects the extension strictly to the local Web# runtime binary (<code>dev.positron.runtime</code>) installed on your own computer.</li>
-          <li><strong>Host permissions (<code>https://*/*</code>, <code>file:///*</code>) and content script (<code>bridge.js</code>)</strong>: Allows any local HTML file or HTTPS web app that uses <code>@positron/sdk</code> to communicate with your local runtime without hardcoding domains. On ordinary websites that do not invoke Web#, the extension remains completely inactive and never reads, modifies, or transmits page content or browsing history.</li>
+          <li><strong><code>nativeMessaging</code></strong>: Connects the extension strictly to the local Web# runtime binary (<code>dev.websharp.runtime</code>) installed on your own computer.</li>
+          <li><strong>Host permissions (<code>https://*/*</code>, <code>file:///*</code>) and content script (<code>bridge.js</code>)</strong>: Allows any local HTML file or HTTPS web app that uses <code>@websharp/sdk</code> to communicate with your local runtime without hardcoding domains. On ordinary websites that do not invoke Web#, the extension remains completely inactive and never reads, modifies, or transmits page content or browsing history.</li>
           <li><strong><code>storage</code>, <code>alarms</code>, <code>scripting</code>, <code>webNavigation</code></strong>: Used solely for local settings, native connection keep-alive, and clearing per-tab detection indicators when you navigate to another page.</li>
         </ul>
 
@@ -238,7 +238,7 @@
 
     <article id="zh" lang="zh-CN">
       <h1>Web# 隐私政策</h1>
-      <p class="meta">适用于 Web#（WebSharp）浏览器扩展（Chrome / Edge / Firefox / Safari / Opera）、Web# 本机运行时与 Web# Studio · 2026 年 12 月生效 · v0.3.2</p>
+      <p class="meta">适用于 Web#（WebSharp）浏览器扩展（Chrome / Edge / Firefox / Safari / Opera）、Web# 本机运行时与 Web# Studio · 2026 年 12 月生效 · v0.1.0</p>
 
       <div class="callout">
         <strong>一句话摘要：零远端数据收集</strong>
@@ -252,13 +252,13 @@
         <h2>2. 仅保存在本机的数据</h2>
         <ul>
           <li><strong>扩展本地存储（<code>chrome.storage.local</code>）</strong>：仅保存界面语言偏好，以及用于与本机运行时通过 Native Messaging 进行本地握手校验的随机令牌。</li>
-          <li><strong>本机运行时状态库（<code>state/positron.sqlite</code>）</strong>：仅保存你对各站点或本地 HTML 文件授予/拒绝的分类权限、选定目录范围、沙箱模式，以及本地 HTML 的 SHA-256 / Ed25519 身份记录。你随时可以在扩展「权限管理中心」撤销，或在卸载时一并清除。</li>
+          <li><strong>本机运行时状态库（<code>state/websharp.sqlite</code>）</strong>：仅保存你对各站点或本地 HTML 文件授予/拒绝的分类权限、选定目录范围、沙箱模式，以及本地 HTML 的 SHA-256 / Ed25519 身份记录。你随时可以在扩展「权限管理中心」撤销，或在卸载时一并清除。</li>
         </ul>
 
         <h2>3. 扩展申请权限的原因</h2>
         <ul>
-          <li><strong><code>nativeMessaging</code></strong>：仅用于连接安装在你本机的 Web# 运行时进程（<code>dev.positron.runtime</code>）。</li>
-          <li><strong>站点访问权限（<code>https://*/*</code>、<code>file:///*</code>）与内容脚本（<code>bridge.js</code>）</strong>：用于让任意采用 <code>@positron/sdk</code> 的本地单文件 HTML 或 HTTPS Web 应用都能与本机运行时建立桥接，而无需写死域名。在未请求 Web# 的普通网页上，扩展保持完全静默，绝不读取、篡改或上传网页内容与浏览历史。</li>
+          <li><strong><code>nativeMessaging</code></strong>：仅用于连接安装在你本机的 Web# 运行时进程（<code>dev.websharp.runtime</code>）。</li>
+          <li><strong>站点访问权限（<code>https://*/*</code>、<code>file:///*</code>）与内容脚本（<code>bridge.js</code>）</strong>：用于让任意采用 <code>@websharp/sdk</code> 的本地单文件 HTML 或 HTTPS Web 应用都能与本机运行时建立桥接，而无需写死域名。在未请求 Web# 的普通网页上，扩展保持完全静默，绝不读取、篡改或上传网页内容与浏览历史。</li>
           <li><strong><code>storage</code>、<code>alarms</code>、<code>scripting</code>、<code>webNavigation</code></strong>：仅用于保存本地偏好、维持 Native Messaging 心跳，以及在标签页跳转时自动清除上一个页面的检测状态。</li>
         </ul>
 
@@ -274,7 +274,7 @@
     </article>
 
     <footer>
-      <span>Web# · Protocol v2 · v0.3.2</span>
+      <span>Web# · Protocol v2 · v0.1.0</span>
       <span>
         <a href="index.html">Web# Studio Portal</a> ·
         <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">vexpaer/WebSharp</a>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { probe, type ProbeResult } from "@positron/sdk";
+import { probe, type ProbeResult } from "@websharp/sdk";
 import {
   ArrowUpRight,
   BookMarked,
@@ -870,7 +870,7 @@ function StudioPortal() {
         </section>
 
         <footer className="ntFooter">
-          <span>Web# Studio · Protocol v2 · v0.3.2</span>
+          <span>Web# Studio · Protocol v2 · v0.1.0</span>
           <div className="ntFooterLinks">
             <a
               href="https://github.com/vexpaer/WebSharp"

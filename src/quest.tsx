@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   probe,
-  PositronError,
+  WebSharpError,
   type PathRef,
   type ProbeResult,
   type Proc,
-} from "@positron/sdk";
+} from "@websharp/sdk";
 import {
   Activity,
   Check,
@@ -533,7 +533,7 @@ function PermissionQuest() {
       addLog({
         op: "probe()",
         kind: "err",
-        code: e instanceof PositronError ? e.code : "ERROR",
+        code: e instanceof WebSharpError ? e.code : "ERROR",
         summary: e instanceof Error ? e.message : String(e),
       });
     }
@@ -595,7 +595,7 @@ function PermissionQuest() {
         t("关卡 2：root:'app' 应用私有目录静默读写成功！", "Stage 2: Isolated root:'app' read/write succeeded!"),
       );
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "ERROR";
+      const code = e instanceof WebSharpError ? e.code : "ERROR";
       setStageOutput(`${code}: ${e instanceof Error ? e.message : String(e)}`);
       addLog({
         op: "fs.write(root:'app')",
@@ -644,7 +644,7 @@ function PermissionQuest() {
         t("关卡 2：最小选区授权与写入成功！", "Stage 2: Minimal-scope picker grant succeeded!"),
       );
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "ERROR";
+      const code = e instanceof WebSharpError ? e.code : "ERROR";
       setStageOutput(`${code}: ${e instanceof Error ? e.message : String(e)}`);
       addLog({
         op: "fs.select",
@@ -680,7 +680,7 @@ function PermissionQuest() {
       await rt.fs.read(malicious);
       setStageOutput("Unexpectedly succeeded");
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "BLOCKED";
+      const code = e instanceof WebSharpError ? e.code : "BLOCKED";
       const ms = Math.round(performance.now() - t0);
       setStageOutput(
         t(
@@ -757,7 +757,7 @@ function PermissionQuest() {
         t("关卡 3：已验证双模式安全边界！", "Stage 3: Dual-mode security boundary verified!"),
       );
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "DENIED";
+      const code = e instanceof WebSharpError ? e.code : "DENIED";
       const ms = Math.round(performance.now() - t0);
       const isSandbox = code === "SANDBOX_RESTRICTED" || code === "DENIED";
       setStageOutput(
@@ -858,7 +858,7 @@ function PermissionQuest() {
         summary: `state=${info.state} reason=${info.reason || "completed"}`,
       });
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "ERROR";
+      const code = e instanceof WebSharpError ? e.code : "ERROR";
       addLog({
         op: "proc.start",
         kind: code === "DENIED" || code === "CANCELLED" ? "blocked" : "err",
@@ -921,7 +921,7 @@ function PermissionQuest() {
         t("关卡 4：受控网络授权请求完成！", "Stage 4: Scoped network.fetch succeeded!"),
       );
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "ERROR";
+      const code = e instanceof WebSharpError ? e.code : "ERROR";
       const ms = Math.round(performance.now() - t0);
       setStageOutput(`${code}: ${e instanceof Error ? e.message : String(e)}`);
       addLog({
@@ -978,7 +978,7 @@ function PermissionQuest() {
         t("关卡 4：内容寻址制品存储检查通过！", "Stage 4: Content-addressed artifact store verified!"),
       );
     } catch (e) {
-      const code = e instanceof PositronError ? e.code : "ERROR";
+      const code = e instanceof WebSharpError ? e.code : "ERROR";
       addLog({
         op: "artifact.list",
         kind: "err",
