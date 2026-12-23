@@ -1,6 +1,6 @@
 # Web# Studio
 
-> **在线体验（GitHub Pages）**：**[https://vexpaer.github.io/websharp-studio/](https://vexpaer.github.io/websharp-studio/)**
+> **在线体验（GitHub Pages · HTTPS）**：**[https://vexpaer.cmd.page/websharp-studio/](https://vexpaer.cmd.page/websharp-studio/)**
 
 官方单文件 HTML 应用套件，基于 **[Web#（原 Positron）](https://github.com/vexpaer/WebSharp)** 本地运行时底座构建。  
 每一个应用都打包为**零 CDN、双击即可离线运行**的单个 `.html` 文件，并支持根据系统语言自动切换简体中文 / English。
