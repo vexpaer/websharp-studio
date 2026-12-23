@@ -62,14 +62,14 @@ const STUDIO_APPS: StudioApp[] = [
     catZh: "AI 与开发",
     catEn: "AI & Dev",
     descZh:
-      "支持 GPT OAuth 与 OpenAI 兼容模型、AGY /swarm 蜂群协作、子代理、右侧 Diff 与上下文检查器。",
+      "支持 ChatGPT OAuth 与 OpenAI 兼容模型、/swarm 蜂群协作、子代理、原生桌面接管 (/cu) 与右侧 Diff/上下文检查器。",
     descEn:
-      "Streaming AI workspace with GPT OAuth, Antigravity /swarm mode, subagents, Diff review & context inspector.",
+      "Streaming AI workspace with ChatGPT OAuth, /swarm collaboration, subagents, native Computer Use (/cu), Diff review & context inspector.",
     browserZh: "模型对话、分支、上下文分布",
     browserEn: "Chat, branching, context meter",
     nativeZh: "工作区读写、终端、原生 Computer Use",
     nativeEn: "Local workspace, shell, native Computer Use",
-    keywords: "ai chat codex swarm subagent diff computer use llm gpt",
+    keywords: "ai chat agent swarm subagent diff computer use llm gpt",
   },
   {
     id: "code",
