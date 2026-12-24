@@ -870,7 +870,7 @@ function StudioPortal() {
         </section>
 
         <footer className="ntFooter">
-          <span>Web# Studio · Protocol v2 · v0.1.1</span>
+          <span>Web# Studio · Protocol v2 · v0.1.2</span>
           <div className="ntFooterLinks">
             <a
               href="https://github.com/vexpaer/WebSharp"
