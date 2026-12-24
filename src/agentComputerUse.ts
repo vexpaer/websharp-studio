@@ -2,7 +2,7 @@
  * Web# Single-HTML Resident Native Computer Use Engine.
  *
  * Runs zero external binaries and requires zero Web# plugin changes:
- * - Windows: spawns ONE persistent PowerShell process (`singletonKey`) via a
+ * - Windows: spawns one session-owned PowerShell process via a
  *   tiny (<420 char) stdin bootstrapper so it never hits the Windows 32,767-char
  *   CreateProcess command-line limit.
  *   The embedded C# engine (`WebSharpCU`) uses ONLY pure Win32 / GDI32 / GDI+
@@ -101,40 +101,40 @@ export interface CuClickMarker {
   label?: string;
 }
 
+const computerActions = [
+  "screenshot",
+  "click",
+  "double_click",
+  "triple_click",
+  "right_click",
+  "middle_click",
+  "move",
+  "mouse_down",
+  "mouse_up",
+  "drag",
+  "scroll",
+  "type",
+  "keypress",
+  "wait",
+  "list_windows",
+  "focus_window",
+  "window_action",
+  "ui_tree",
+  "clipboard_read",
+  "clipboard_write",
+] as const;
+
 export interface CuActionSpec {
-  type:
-    | "screenshot"
-    | "click"
-    | "double_click"
-    | "triple_click"
-    | "right_click"
-    | "middle_click"
-    | "move"
-    | "mouse_down"
-    | "mouse_up"
-    | "drag"
-    | "scroll"
-    | "type"
-    | "keypress"
-    | "wait"
-    | "list_windows"
-    | "focus_window"
-    | "window_action"
-    | "ui_tree"
-    | "clipboard_read"
-    | "clipboard_write";
+  type: typeof computerActions[number];
   x?: number;
   y?: number;
   end_x?: number;
   end_y?: number;
-  endX?: number;
-  endY?: number;
   path?: { x: number; y: number }[];
   button?: "left" | "right" | "middle";
   modifiers?: string[];
   scroll_x?: number;
   scroll_y?: number;
-  delta?: number;
   text?: string;
   press_enter?: boolean;
   key?: string;
@@ -1805,7 +1805,7 @@ function Run-SingleActionJson($a) {
   $type = [string]$a.type
   if (-not $type) { $type = [string]$a.action }
   if ($type -eq 'screenshot') {
-    $mw = if ($null -ne $a.max_width) { [int]$a.max_width } elseif ($null -ne $a.maxWidth) { [int]$a.maxWidth } else { 1024 }
+    $mw = if ($null -ne $a.max_width) { [int]$a.max_width } else { 1024 }
     $q = if ($null -ne $a.quality) { [int]$a.quality } else { 70 }
     $fmt = if ($a.format) { [string]$a.format } else { 'jpeg' }
     $mon = if ($null -ne $a.monitor) { [string]$a.monitor } else { 'primary' }
@@ -1828,11 +1828,11 @@ function Run-SingleActionJson($a) {
       }
       return [WebSharpCU]::DragPath($coords, $phys)
     }
-    $ex = if ($null -ne $a.end_x) { [double]$a.end_x } elseif ($null -ne $a.endX) { [double]$a.endX } else { 0.0 }
-    $ey = if ($null -ne $a.end_y) { [double]$a.end_y } elseif ($null -ne $a.endY) { [double]$a.endY } else { 0.0 }
+    $ex = if ($null -ne $a.end_x) { [double]$a.end_x } else { 0.0 }
+    $ey = if ($null -ne $a.end_y) { [double]$a.end_y } else { 0.0 }
     $btn = if ($a.button) { [string]$a.button } else { 'left' }
     $sx = if ($null -ne $a.scroll_x) { [int]$a.scroll_x } else { 0 }
-    $sy = if ($null -ne $a.scroll_y) { [int]$a.scroll_y } elseif ($null -ne $a.delta) { [int]$a.delta } else { if ($type -eq 'scroll' -and $sx -eq 0) { -360 } else { 0 } }
+    $sy = if ($null -ne $a.scroll_y) { [int]$a.scroll_y } else { if ($type -eq 'scroll' -and $sx -eq 0) { -360 } else { 0 } }
     $mods = if ($a.modifiers) { [string[]]@($a.modifiers | ForEach-Object { [string]$_ }) } else { $null }
     return [WebSharpCU]::Mouse($type, $btn, $x, $y, $hasXY, $phys, $ex, $ey, $sx, $sy, $mods)
   } elseif ($type -eq 'type') {
@@ -2078,7 +2078,7 @@ def capture(max_w=1024, quality=70, fmt="jpeg", region=None):
 def run_action(a):
     act = a.get("type") or a.get("action") or ""
     if act == "screenshot":
-        mw = int(a.get("max_width", a.get("maxWidth", 1024)))
+        mw = int(a.get("max_width", 1024))
         q = int(a.get("quality", 70))
         fmt = str(a.get("format", "jpeg"))
         return capture(mw, q, fmt, a.get("region"))
@@ -2086,7 +2086,7 @@ def run_action(a):
         px, py = to_phys(float(a.get("x", 0)), float(a.get("y", 0)), bool(a.get("physical", False)))
         if OS_NAME == "darwin" and shutil.which("cliclick"):
             if act == "drag":
-                ex, ey = to_phys(float(a.get("end_x", a.get("endX", 0))), float(a.get("end_y", a.get("endY", 0))), bool(a.get("physical", False)))
+                ex, ey = to_phys(float(a.get("end_x", 0)), float(a.get("end_y", 0)), bool(a.get("physical", False)))
                 subprocess.run(["cliclick", f"dd:{px},{py}", f"du:{ex},{ey}"], check=True)
             else:
                 btn = a.get("button", "left")
@@ -2107,10 +2107,10 @@ def run_action(a):
             elif act in ("mouse_up", "up"):
                 subprocess.run(["xdotool", "mouseup", btn_num], check=True)
             elif act == "drag":
-                ex, ey = to_phys(float(a.get("end_x", a.get("endX", 0))), float(a.get("end_y", a.get("endY", 0))), bool(a.get("physical", False)))
+                ex, ey = to_phys(float(a.get("end_x", 0)), float(a.get("end_y", 0)), bool(a.get("physical", False)))
                 subprocess.run(["xdotool", "mousedown", "1", "mousemove", "--sync", str(ex), str(ey), "mouseup", "1"], check=True)
             elif act == "scroll":
-                sy = int(a.get("scroll_y", a.get("delta", -360)))
+                sy = int(a.get("scroll_y", -360))
                 sx = int(a.get("scroll_x", 0))
                 if sy != 0:
                     subprocess.run(["xdotool", "click", "--repeat", str(max(1, abs(sy) // 120)), "4" if sy > 0 else "5"], check=True)
@@ -2270,28 +2270,7 @@ export const computerUseTools = [
         properties: {
           action: {
             type: "string",
-            enum: [
-              "screenshot",
-              "click",
-              "double_click",
-              "triple_click",
-              "right_click",
-              "middle_click",
-              "move",
-              "mouse_down",
-              "mouse_up",
-              "drag",
-              "scroll",
-              "type",
-              "keypress",
-              "wait",
-              "list_windows",
-              "focus_window",
-              "window_action",
-              "ui_tree",
-              "clipboard_read",
-              "clipboard_write",
-            ],
+            enum: [...computerActions],
             description:
               "Single action shorthand (omit when using batched `actions` array).",
           },
@@ -2304,28 +2283,7 @@ export const computerUseTools = [
               properties: {
                 type: {
                   type: "string",
-                  enum: [
-                    "screenshot",
-                    "click",
-                    "double_click",
-                    "triple_click",
-                    "right_click",
-                    "middle_click",
-                    "move",
-                    "mouse_down",
-                    "mouse_up",
-                    "drag",
-                    "scroll",
-                    "type",
-                    "keypress",
-                    "wait",
-                    "list_windows",
-                    "focus_window",
-                    "window_action",
-                    "ui_tree",
-                    "clipboard_read",
-                    "clipboard_write",
-                  ],
+                  enum: [...computerActions],
                 },
                 x: { type: "number" },
                 y: { type: "number" },
@@ -2464,7 +2422,7 @@ export const computerUseTools = [
 ];
 
 export function isComputerUseTool(name: string): boolean {
-  return name === "computer" || name.startsWith("computer_");
+  return computerUseTools.some((tool) => tool.function.name === name);
 }
 
 const READONLY_CU_ACTIONS = new Set([
@@ -2475,31 +2433,7 @@ const READONLY_CU_ACTIONS = new Set([
   "clipboard_read",
 ]);
 
-export function isReadOnlyComputerAction(
-  toolName: string,
-  args: Record<string, unknown>,
-): boolean {
-  if (toolName === "computer_screenshot" || toolName === "computer_ui_tree") {
-    return true;
-  }
-  if (toolName === "computer_windows") {
-    return String(args.action || "list") === "list";
-  }
-  if (toolName === "computer") {
-    if (Array.isArray(args.actions) && args.actions.length > 0) {
-      return args.actions.every((a: any) =>
-        READONLY_CU_ACTIONS.has(String(a?.type || "")),
-      );
-    }
-    return READONLY_CU_ACTIONS.has(String(args.action || "screenshot"));
-  }
-  return false;
-}
-
-export function isDangerousComputerAction(
-  toolName: string,
-  args: Record<string, unknown>,
-): boolean {
+function isDangerousComputerAction(actions: CuActionSpec[]): boolean {
   const checkKeys = (keys: unknown): boolean => {
     if (!Array.isArray(keys)) return false;
     const norm = keys.map((k) => String(k).trim().toLowerCase());
@@ -2510,127 +2444,27 @@ export function isDangerousComputerAction(
     if ((has("win") || has("meta") || has("super")) && has("r")) return true;
     return false;
   };
-  if (toolName === "computer_keyboard") {
-    return checkKeys(args.keys);
-  }
-  if (toolName === "computer") {
-    if (args.action === "window_action" && args.window_op === "close") return true;
-    if (checkKeys(args.keys)) return true;
-    if (Array.isArray(args.actions)) {
-      for (const a of args.actions as any[]) {
-        if (a?.type === "window_action" && a?.window_op === "close") return true;
-        if (checkKeys(a?.keys)) return true;
-      }
-    }
-  }
-  return false;
+  return actions.some((action) =>
+    (action.type === "window_action" && action.window_op === "close") || checkKeys(action.keys),
+  );
 }
 
-/** Normalize both unified `computer` calls and legacy `computer_*` tool calls into an action list. */
-export function normalizeComputerActions(
-  toolName: string,
-  args: Record<string, unknown>,
-): {
-  actions: CuActionSpec[];
-  autoScreenshot: boolean;
-  maxWidth: number;
-  quality: number;
-  monitor: number | "primary" | "all";
-} {
-  const maxWidth = Number(args.max_width ?? args.maxWidth ?? 1024) || 1024;
+// Policy, activity display and execution must interpret the same action list.
+export function normalizeComputerActions(args: Record<string, unknown>) {
+  const fields = computerUseTools[0].function.parameters.properties;
+  if (Object.keys(args).some(k => !Object.hasOwn(fields, k))) return null;
+  if (args.actions !== undefined) {
+    if (!Array.isArray(args.actions) || !args.actions.length || args.action !== undefined) return null;
+    const itemFields = fields.actions.items.properties;
+    if (args.actions.some(a => !a || Object.keys(a).some(k => !Object.hasOwn(itemFields, k)))) return null;
+  }
+  const maxWidth = Number(args.max_width ?? 1024) || 1024;
   const quality = Number(args.quality ?? 70) || 70;
   const monitor =
     args.monitor === "all" || typeof args.monitor === "number"
       ? (args.monitor as number | "all")
       : "primary";
 
-  if (toolName === "computer_screenshot") {
-    return {
-      actions: [
-        {
-          type: "screenshot",
-          max_width: maxWidth,
-          quality,
-          format: args.format === "png" ? "png" : "jpeg",
-          monitor,
-          region: args.region as CuActionSpec["region"],
-        },
-      ],
-      autoScreenshot: false,
-      maxWidth,
-      quality,
-      monitor,
-    };
-  }
-  if (toolName === "computer_mouse") {
-    const act = String(args.action || "click") as CuActionSpec["type"];
-    return {
-      actions: [
-        {
-          type: act,
-          x: args.x !== undefined ? Number(args.x) : undefined,
-          y: args.y !== undefined ? Number(args.y) : undefined,
-          end_x: args.endX !== undefined ? Number(args.endX) : undefined,
-          end_y: args.endY !== undefined ? Number(args.endY) : undefined,
-          scroll_y: args.delta !== undefined ? Number(args.delta) : undefined,
-        },
-      ],
-      autoScreenshot: true,
-      maxWidth,
-      quality,
-      monitor,
-    };
-  }
-  if (toolName === "computer_keyboard") {
-    const act = String(args.action || "type");
-    return {
-      actions: [
-        act === "type"
-          ? { type: "type", text: String(args.text || "") }
-          : {
-              type: "keypress",
-              key: args.key ? String(args.key) : undefined,
-              keys: Array.isArray(args.keys)
-                ? args.keys.map((k) => String(k))
-                : undefined,
-            },
-      ],
-      autoScreenshot: true,
-      maxWidth,
-      quality,
-      monitor,
-    };
-  }
-  if (toolName === "computer_windows") {
-    const isFocus = String(args.action || "list") === "focus";
-    return {
-      actions: [
-        isFocus
-          ? { type: "focus_window", title: String(args.title || "") }
-          : { type: "list_windows" },
-      ],
-      autoScreenshot: isFocus,
-      maxWidth,
-      quality,
-      monitor,
-    };
-  }
-  if (toolName === "computer_ui_tree") {
-    return {
-      actions: [
-        {
-          type: "ui_tree",
-          max_nodes: Number(args.maxNodes ?? args.max_nodes ?? 80) || 80,
-        },
-      ],
-      autoScreenshot: false,
-      maxWidth,
-      quality,
-      monitor,
-    };
-  }
-
-  // Unified `computer` tool
   const rawActions: CuActionSpec[] =
     Array.isArray(args.actions) && args.actions.length > 0
       ? (args.actions as CuActionSpec[])
@@ -2639,18 +2473,8 @@ export function normalizeComputerActions(
             type: (String(args.action || "screenshot") as CuActionSpec["type"]),
             x: args.x !== undefined ? Number(args.x) : undefined,
             y: args.y !== undefined ? Number(args.y) : undefined,
-            end_x:
-              args.end_x !== undefined
-                ? Number(args.end_x)
-                : args.endX !== undefined
-                  ? Number(args.endX)
-                  : undefined,
-            end_y:
-              args.end_y !== undefined
-                ? Number(args.end_y)
-                : args.endY !== undefined
-                  ? Number(args.endY)
-                  : undefined,
+            end_x: args.end_x !== undefined ? Number(args.end_x) : undefined,
+            end_y: args.end_y !== undefined ? Number(args.end_y) : undefined,
             path: Array.isArray(args.path)
               ? (args.path as { x: number; y: number }[])
               : undefined,
@@ -2660,12 +2484,7 @@ export function normalizeComputerActions(
               : undefined,
             scroll_x:
               args.scroll_x !== undefined ? Number(args.scroll_x) : undefined,
-            scroll_y:
-              args.scroll_y !== undefined
-                ? Number(args.scroll_y)
-                : args.delta !== undefined
-                  ? Number(args.delta)
-                  : undefined,
+            scroll_y: args.scroll_y !== undefined ? Number(args.scroll_y) : undefined,
             text: args.text !== undefined ? String(args.text) : undefined,
             press_enter: Boolean(args.press_enter),
             key: args.key !== undefined ? String(args.key) : undefined,
@@ -2685,6 +2504,7 @@ export function normalizeComputerActions(
           },
         ];
 
+  if (rawActions.some((a) => !a || !computerActions.includes(a.type))) return null;
   const hasMutating = rawActions.some((a) => !READONLY_CU_ACTIONS.has(a.type));
   const endsWithShot =
     rawActions.length > 0 && rawActions[rawActions.length - 1].type === "screenshot";
@@ -2695,7 +2515,11 @@ export function normalizeComputerActions(
         ? !endsWithShot
         : hasMutating && !endsWithShot;
 
-  return { actions: rawActions, autoScreenshot, maxWidth, quality, monitor };
+  return {
+    actions: rawActions, autoScreenshot, maxWidth, quality, monitor,
+    readOnly: !hasMutating,
+    dangerous: isDangerousComputerAction(rawActions),
+  };
 }
 
 export function summarizeComputerActions(actions: CuActionSpec[]): string {
@@ -2735,14 +2559,14 @@ export function summarizeComputerActions(actions: CuActionSpec[]): string {
         case "drag":
           return a.x !== undefined && a.y !== undefined
             ? L(
-                `拖拽 (${Math.round(a.x)},${Math.round(a.y)})→(${Math.round(a.end_x ?? a.endX ?? 0)},${Math.round(a.end_y ?? a.endY ?? 0)})`,
-                `drag (${Math.round(a.x)},${Math.round(a.y)})→(${Math.round(a.end_x ?? a.endX ?? 0)},${Math.round(a.end_y ?? a.endY ?? 0)})`,
+                `拖拽 (${Math.round(a.x)},${Math.round(a.y)})→(${Math.round(a.end_x ?? 0)},${Math.round(a.end_y ?? 0)})`,
+                `drag (${Math.round(a.x)},${Math.round(a.y)})→(${Math.round(a.end_x ?? 0)},${Math.round(a.end_y ?? 0)})`,
               )
             : L("拖拽", "drag");
         case "scroll":
           return L(
-            `滚动 (${a.scroll_x ?? 0}, ${a.scroll_y ?? a.delta ?? -360})`,
-            `scroll (${a.scroll_x ?? 0}, ${a.scroll_y ?? a.delta ?? -360})`,
+            `滚动 (${a.scroll_x ?? 0}, ${a.scroll_y ?? -360})`,
+            `scroll (${a.scroll_x ?? 0}, ${a.scroll_y ?? -360})`,
           );
         case "type": {
           const txt = String(a.text || "");
@@ -2906,7 +2730,6 @@ export class ComputerUseManager {
             io: "pipes",
             stdin: "pipe",
             lifetime: "session",
-            singletonKey: "websharp-cu-win-v4",
           })
         : await rt.proc.start({
             shell: "bash",
@@ -2914,7 +2737,6 @@ export class ComputerUseManager {
             io: "pipes",
             stdin: "pipe",
             lifetime: "session",
-            singletonKey: "websharp-cu-unix-v4",
           });
 
       this.proc = proc;

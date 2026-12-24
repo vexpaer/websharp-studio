@@ -18,7 +18,7 @@ try {
   );
   assert.match(
     html,
-    /<meta name="websharp" content="v2">/,
+    /<meta name="websharp" content="runtime">/,
     "quest.html must include optional static websharp meta hint",
   );
   assert.match(

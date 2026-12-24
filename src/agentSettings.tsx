@@ -67,6 +67,7 @@ export function AgentSettingsDialog({
   onNative,
   allow,
   onAllow,
+  toolsBlocked,
   instructions,
   onInstructions,
   prefs,
@@ -123,6 +124,7 @@ export function AgentSettingsDialog({
   native: boolean;
   onNative: (v: boolean) => void;
   allow: boolean;
+  toolsBlocked: boolean;
   onAllow: (v: boolean) => void;
   instructions: string;
   onInstructions: (v: string) => void;
@@ -300,8 +302,8 @@ export function AgentSettingsDialog({
                         <small>
                           {connected
                             ? t(
-                                "Web# 会尝试监听 http://localhost:1455/auth/callback。若沙箱限制监听或端口被占用，请在登录后粘贴浏览器跳转的回调链接。",
-                                "Web# listens on http://localhost:1455/auth/callback. If blocked or busy, paste the redirected callback URL below.",
+                                "Agent 会尝试通过终端接收登录回调。若未自动完成，请粘贴浏览器跳转后的完整链接。",
+                                "Agent will try to receive the callback using a terminal. If sign-in doesn't finish, paste the full redirect URL below.",
                               )
                             : t(
                                 "未连接 Web# 时请将登录完成后的浏览器回调链接（http://localhost:1455/auth/callback?code=...）粘贴到下方：",
@@ -310,8 +312,8 @@ export function AgentSettingsDialog({
                         </small>
                         <input
                           placeholder={t(
-                            "粘贴回调链接或授权码 code…",
-                            "Paste callback URL or authorization code…",
+                            "粘贴完整的回调链接…",
+                            "Paste the full callback URL…",
                           )}
                           value={gptCallbackInput}
                           onChange={(e) => onGptCallbackInput(e.target.value)}
@@ -363,14 +365,6 @@ export function AgentSettingsDialog({
                             {t("使用 ChatGPT 账号登录", "Sign in with ChatGPT")}
                           </button>
                         </div>
-                        {!connected && (
-                          <small>
-                            {t(
-                              "提示：建议先连接 Web# 扩展，这样可自动监听本机 1455 回调端口并绕过浏览器跨域限制。",
-                              "Tip: connect Web# first to listen on localhost:1455 automatically and avoid browser CORS limits.",
-                            )}
-                          </small>
-                        )}
                       </div>
                     )}
                   </div>
@@ -583,7 +577,7 @@ export function AgentSettingsDialog({
                 {t("执行审批策略", "Tool Approval Policy")}
               </div>
               <label>
-                {t("默认权限模式", "Default Permission Mode")}
+                {t("Agent 审批模式", "Agent approval mode")}
                 <div className="line segRow">
                   {(["ask", "auto", "full"] as PermissionMode[]).map((k) => (
                     <button
@@ -607,8 +601,8 @@ export function AgentSettingsDialog({
                 />
                 <span>
                   {t(
-                    "允许模型申请本地工具（文件读写、搜索、Shell 终端）",
-                    "Allow model to invoke local workspace tools (files, search, shell)",
+                    "允许模型使用本地工具（包括子任务和桌面操作）",
+                    "Allow local tools for the model, including subtasks and desktop actions",
                   )}
                 </span>
               </label>
@@ -660,6 +654,7 @@ export function AgentSettingsDialog({
                 <label className="line toggleRow">
                   <input
                     type="checkbox"
+                    disabled={!isUnsandboxed || toolsBlocked}
                     checked={prefs.computerUseEnabled}
                     onChange={(e) =>
                       onPrefs({ computerUseEnabled: e.target.checked })
@@ -676,8 +671,8 @@ export function AgentSettingsDialog({
                   <small className="warnNote">
                     <AlertTriangle className="actIcon warn" />{" "}
                     {t(
-                      "当前运行在 Web# 默认 OS 沙箱中，无法控制外部桌面窗口。请在 Web# 扩展管理中心 → 执行隔离 → 将此应用切换为「无沙箱」后使用。",
-                      'Currently running in Web# OS Sandbox. Switch this app to "Unsandboxed" in the Web# Extension Dashboard to enable desktop control.',
+                      "沙箱内无法控制桌面。关闭沙箱会影响同一来源的所有网页。请仅在独立、可信的来源或离线应用中使用。",
+                      'Desktop control is unavailable in the sandbox. Disabling isolation affects the entire origin. Use a dedicated, trusted origin or offline app.',
                     )}
                   </small>
                 )}
@@ -757,7 +752,7 @@ export function AgentSettingsDialog({
 
               <div className="sectionDivider" />
               <div className="sectionTitle">
-                {t("本会话已放行的工具类别", "Session-Allowed Tool Categories")}
+                {t("本次对话和工作区已放行的工具类别", "Session-Allowed Tool Categories")}
               </div>
               {sessionAllowed.length ? (
                 <div className="line wrapRow">

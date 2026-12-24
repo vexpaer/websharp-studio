@@ -146,7 +146,6 @@ export type Thread = {
   cwd?: string;
   pinned?: boolean;
   swarmMode?: boolean;
-  cuMode?: boolean;
 };
 
 export type Model = {
@@ -315,8 +314,8 @@ export function getPermissionInfo(mode: PermissionMode): {
       label: "Full Access",
       short: "Full Access",
       desc: L(
-        "本会话自动执行全部本地工具与 Shell 命令，跳过确认弹窗",
-        "Auto-runs all local tools and shell commands for this session without prompts",
+        "仅在本次对话和工作区内跳过 Agent 审批。Web# 授权与沙箱仍然生效。",
+        "Skip Agent approvals in this chat and workspace until reload. Web# permissions and sandbox still apply.",
       ),
     };
   }
@@ -324,8 +323,8 @@ export function getPermissionInfo(mode: PermissionMode): {
     label: "Ask",
     short: "Ask",
     desc: L(
-      "每次调用本地工具前均需手动确认",
-      "Ask for approval before running any local tool",
+      "本地工具需经 Agent 审批，可临时放行。观察桌面无需重复确认。",
+      "Ask before using local tools, except permitted tools and desktop observations.",
     ),
   };
 }
@@ -734,76 +733,12 @@ export function describeStep(step: TimelineStep): {
   }
 
   if (toolName === "computer") {
-    const { actions } = normalizeComputerActions("computer", args);
+    const actions = normalizeComputerActions(args)?.actions ?? [];
     const target = summarizeComputerActions(actions) || L("桌面", "desktop");
     if (denied) return { verb: L("已拒绝桌面操作", "Denied computer"), target, isFile: false };
     if (running) return { verb: L("正在操作桌面", "Computer"), target, isFile: false };
     if (failed) return { verb: L("桌面操作失败", "Computer failed"), target, isFile: false };
     return { verb: L("操作了桌面", "Computer"), target, isFile: false };
-  }
-
-  if (toolName === "computer_screenshot") {
-    const target = L("桌面画面", "desktop screen");
-    if (denied) return { verb: L("已拒绝截屏", "Denied screenshot"), target, isFile: false };
-    if (running) return { verb: L("正在截取", "Capturing"), target, isFile: false };
-    if (failed) return { verb: L("截屏失败", "Screenshot failed"), target, isFile: false };
-    return { verb: L("截取了", "Captured"), target, isFile: false };
-  }
-
-  if (toolName === "computer_mouse") {
-    const act = String(args.action || "click");
-    const pos =
-      args.x !== undefined && args.y !== undefined
-        ? ` (${args.x}, ${args.y})`
-        : "";
-    const target = `${act}${pos}`;
-    if (denied) return { verb: L("已拒绝鼠标", "Denied mouse"), target, isFile: false };
-    if (running) return { verb: L("正在操作鼠标", "Mouse"), target, isFile: false };
-    if (failed) return { verb: L("鼠标操作失败", "Mouse failed"), target, isFile: false };
-    return { verb: L("鼠标操作", "Mouse"), target, isFile: false };
-  }
-
-  if (toolName === "computer_keyboard") {
-    const act = String(args.action || "type");
-    const detail =
-      act === "type"
-        ? compactCommand(String(args.text || ""), 36)
-        : act === "hotkey" && Array.isArray(args.keys)
-          ? args.keys.join("+")
-          : String(args.key || "");
-    if (denied) return { verb: L("已拒绝键盘", "Denied keyboard"), target: detail, isFile: false };
-    if (running) return { verb: L("正在输入", "Typing"), target: detail, isFile: false };
-    if (failed) return { verb: L("键盘输入失败", "Keyboard failed"), target: detail, isFile: false };
-    return { verb: L("键盘操作", "Keyboard"), target: detail, isFile: false };
-  }
-
-  if (toolName === "computer_windows") {
-    const act = String(args.action || "list");
-    const target =
-      act === "focus"
-        ? String(args.title || L("窗口", "window"))
-        : L("桌面窗口列表", "desktop windows");
-    if (denied) return { verb: L("已拒绝窗口", "Denied windows"), target, isFile: false };
-    if (running)
-      return {
-        verb: act === "focus" ? L("正在聚焦", "Focusing") : L("正在枚举", "Listing"),
-        target,
-        isFile: false,
-      };
-    if (failed) return { verb: L("窗口操作失败", "Windows failed"), target, isFile: false };
-    return {
-      verb: act === "focus" ? L("聚焦了窗口", "Focused") : L("获取了", "Listed"),
-      target,
-      isFile: false,
-    };
-  }
-
-  if (toolName === "computer_ui_tree") {
-    const target = L("窗口控件树", "UI accessibility tree");
-    if (denied) return { verb: L("已拒绝读取", "Denied UI tree"), target, isFile: false };
-    if (running) return { verb: L("正在读取", "Inspecting"), target, isFile: false };
-    if (failed) return { verb: L("读取控件树失败", "UI tree failed"), target, isFile: false };
-    return { verb: L("读取了", "Inspected"), target, isFile: false };
   }
 
   return {

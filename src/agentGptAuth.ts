@@ -216,40 +216,22 @@ export async function createPkceFlow(
   };
 }
 
-/** Parses an authorization code + optional state from a pasted redirect URL or raw code. */
-export function parseOAuthCallbackInput(
-  raw: string,
-  expectedState?: string,
-): { code: string; state?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed)
-    throw Error(L("请粘贴回调链接或授权码", "Paste the callback URL or code"));
-  if (/^https?:\/\//i.test(trimmed)) {
-    const u = new URL(trimmed);
-    const err = u.searchParams.get("error");
-    if (err) {
-      throw Error(
-        L("OpenAI 授权被拒绝: ", "OpenAI authorization denied: ") +
-          (u.searchParams.get("error_description") || err),
-      );
-    }
-    const code = u.searchParams.get("code")?.trim();
-    const state = u.searchParams.get("state")?.trim() || undefined;
-    if (!code)
-      throw Error(
-        L("回调链接中缺少 code 参数", "Missing code parameter in callback URL"),
-      );
-    if (expectedState && state && state !== expectedState) {
-      throw Error(
-        L(
-          "OAuth state 校验不匹配，请重新发起登录",
-          "OAuth state mismatch; please restart login",
-        ),
-      );
-    }
-    return { code, state };
-  }
-  return { code: trimmed };
+/** The manual and automatic paths both require the state of this login. */
+export function parseOAuthCallbackInput(raw: string, expectedState: string) {
+  const value = raw.trim();
+  if (!/^https?:\/\//i.test(value))
+    throw Error(L("请粘贴完整的回调链接", "Paste the full callback URL"));
+  const params = new URL(value).searchParams;
+  const state = params.get("state");
+  if (!state || state !== expectedState)
+    throw Error(L("OAuth state 校验不匹配，请重新发起登录", "OAuth state mismatch. Please restart login."));
+  const error = params.get("error");
+  if (error)
+    throw Error(L("OpenAI 授权被拒绝", "OpenAI authorization denied") + " " + (params.get("error_description") || error));
+  const code = params.get("code")?.trim();
+  if (!code)
+    throw Error(L("回调链接中缺少 code 参数", "Missing code parameter in callback URL"));
+  return { code, state };
 }
 
 export function loadGptAuth(): GptAuthSession | null {
@@ -416,7 +398,7 @@ try {
       $code = $req.QueryString['code']
       $state = $req.QueryString['state']
       $err = $req.QueryString['error']
-      $html = '<!doctype html><html><meta charset="utf-8"><title>Web# GPT Login</title><body style="font-family:system-ui;display:grid;place-items:center;height:100vh;background:#0f1117;color:#eef2ff"><div style="text-align:center"><h2>Web# GPT 账号登录成功</h2><p>你可以关闭此标签页，返回 Web# Agent 继续对话。</p></div></body></html>'
+      $html = '<!doctype html><html><meta charset="utf-8"><title>Web# GPT Login</title><body style="font-family:system-ui;display:grid;place-items:center;height:100vh;background:#0f1117;color:#eef2ff"><div style="text-align:center"><h2>已收到登录回调</h2><p>请返回 Agent 查看登录结果。</p></div></body></html>'
       $buf = [System.Text.Encoding]::UTF8.GetBytes($html)
       $ctx.Response.ContentType = 'text/html; charset=utf-8'
       $ctx.Response.ContentLength64 = $buf.Length
@@ -445,7 +427,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path != '/auth/callback':
             self.send_response(404); self.end_headers(); return
         q = urllib.parse.parse_qs(u.query)
-        html = '<!doctype html><html><meta charset="utf-8"><title>Web# GPT Login</title><body style="font-family:system-ui;display:grid;place-items:center;height:100vh;background:#0f1117;color:#eef2ff"><div style="text-align:center"><h2>Web# GPT 账号登录成功</h2><p>你可以关闭此标签页，返回 Web# Agent 继续对话。</p></div></body></html>'.encode('utf-8')
+        html = '<!doctype html><html><meta charset="utf-8"><title>Web# GPT Login</title><body style="font-family:system-ui;display:grid;place-items:center;height:100vh;background:#0f1117;color:#eef2ff"><div style="text-align:center"><h2>已收到登录回调</h2><p>请返回 Agent 查看登录结果。</p></div></body></html>'.encode('utf-8')
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(html)))
@@ -538,7 +520,7 @@ export async function waitForLocalOAuthCallback(
               payload.error,
           );
         if (payload.code) {
-          if (payload.state && payload.state !== expectedState) {
+          if (payload.state !== expectedState) {
             throw Error(
               L("OAuth state 校验不匹配", "OAuth state mismatch"),
             );

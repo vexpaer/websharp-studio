@@ -11,8 +11,10 @@
   "type": "module",
   "packageManager": "pnpm@11.5.0",
   "scripts": {
-    "build": "tsc && node build.mjs",
-    "test": "node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs",
+    "build": "node build.mjs",
+    "build:dev": "node build.mjs --dev",
+    "test:unit": "node --experimental-strip-types --test tests/build-cache.test.mjs tests/workspace.test.mjs tests/agent-policy.test.mjs",
+    "test": "node --run test:unit && node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs",
     "test:portal": "node tests/portal.mjs",
     "test:quest": "node tests/quest.mjs",
     "test:agent": "node tests/agent-ux.mjs && node tests/code-agent.mjs"
@@ -61,6 +63,7 @@
     "mammoth": "1.10.0",
     "marked": "15.0.12",
     "mp4-muxer": "5.2.2",
-    "pptxgenjs": "4.0.1"
+    "pptxgenjs": "4.0.1",
+    "@websharp/sdk": "file:vendor/websharp-sdk-0.1.3-e40477238e.tgz"
   }
 }

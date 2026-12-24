@@ -34,9 +34,6 @@ export async function bundle(
   return build({
     configFile: false,
     logLevel: "warn",
-    resolve: {
-      alias: { "@websharp/sdk": resolve("sdk/index.ts") },
-    },
     define: {
       ...define,
       "process.env.NODE_ENV": '"production"',
@@ -72,7 +69,7 @@ export function html(
   return (
     '<!doctype html><html lang="' +
     lang +
-    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="websharp" content="v2">' +
+    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="websharp" content="runtime">' +
     descTag +
     "<title>" +
     pageTitle +

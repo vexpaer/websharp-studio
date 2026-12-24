@@ -1,6 +1,11 @@
+import { distributionCache } from "./tools/build-cache.mjs";
 import { bundle, html } from "./tools/bundle.mjs";
 import { writeFileSync, mkdirSync, readFileSync, copyFileSync } from "node:fs";
 import JSZip from "jszip";
+import { execFileSync } from "node:child_process";
+
+const signingKey = process.env.WEBSHARP_SIGNING_KEY;
+const cli = process.env.WEBSHARP_CLI || "websharp";
 
 const apps = [
   "agent",
@@ -12,6 +17,13 @@ const apps = [
   "word",
   "ppt",
 ];
+
+const cache = distributionCache(["index", ...apps],signingKey);
+if(process.argv.includes("--dev") && cache?.current) {
+  console.log("Studio build verified. All outputs are up to date.");
+  process.exit(0);
+}
+execFileSync(process.execPath,["node_modules/typescript/bin/tsc"],{stdio:"inherit",windowsHide:true});
 
 const studio = new JSZip();
 mkdirSync("dist/examples", { recursive: true });
@@ -31,9 +43,20 @@ function buildSingleHtml(name, page) {
       () => "<style>" + css + "</style>",
     )
     .replace(/<script [^>]*><\/script>/, () => "<script>" + js + "</script>");
-  writeFileSync("release/WebSharp-Studio/" + name + ".html", single);
-  writeFileSync("dist/pages/" + name + ".html", single);
-  studio.file(name + ".html", single);
+  const output = "release/WebSharp-Studio/" + name + ".html";
+  writeFileSync(output, single);
+  if (signingKey) {
+    const app = "dev.websharp.studio." + name;
+    const result = JSON.parse(execFileSync(cli, [
+      "sign", output, "--key", signingKey, "--app", app,
+    ], { encoding: "utf8", windowsHide: true }));
+    if (!result.ok || result.identity?.appId !== app ||
+        result.identity.mode !== "signed" || result.identity.hasExternalScripts)
+      throw Error("Could not verify self-contained app " + name);
+  }
+  const bytes = readFileSync(output);
+  writeFileSync("dist/pages/" + name + ".html", bytes);
+  studio.file(name + ".html", bytes);
 }
 
 for (const name of apps) {
@@ -61,6 +84,7 @@ writeFileSync("release/WebSharp-Studio.zip", studioZip);
 copyFileSync("release/WebSharp-Studio.zip", "dist/pages/WebSharp-Studio.zip");
 copyFileSync("src/privacy.html", "dist/pages/privacy.html");
 writeFileSync("dist/pages/.nojekyll", "");
+cache?.record();
 
 console.log(
   `Built portal (index.html) + privacy.html + ${apps.length} standalone Web# Studio HTML apps -> release/WebSharp-Studio/ & dist/pages/`,

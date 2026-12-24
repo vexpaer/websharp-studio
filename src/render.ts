@@ -1,3 +1,4 @@
+import { pickPath, workspaceRef } from "./workspace";
 import type { Session, Job } from "@websharp/sdk";
 import { type Film, Player, timeline } from "./film";
 import { uid } from "./common";
@@ -28,7 +29,7 @@ export async function render(
   signal: AbortSignal,
   onProgress: (t: number) => void,
 ) {
-  const { path } = await rt.fs.select({
+  const path = await pickPath(rt,{
     kind: "directory",
     access: "create",
   });
@@ -60,7 +61,7 @@ export async function render(
     void job?.stop({ force: true }).catch(() => {});
   };
   signal.addEventListener("abort", cancel);
-  await rt.fs.mkdir({ path: dir });
+  await rt.fs.mkdir(workspaceRef(rt!, dir));
   try {
     await player.sync(film);
     const args = [
@@ -96,7 +97,7 @@ export async function render(
       await a.file
         .stream()
         .pipeTo(
-          await rt.fs.write({ path: source }, { mode: "create", signal }),
+          await rt.fs.write(workspaceRef(rt!, source), { mode: "create", signal }),
         );
       tmp.push(source);
       if (a.type === "video") {
@@ -257,7 +258,7 @@ export async function render(
     await job.closeStdin();
     await output(job);
     signal.throwIfAborted();
-    await rt.fs.move({ path: dir + sep + "render.mp4" }, { path: out });
+    await rt.fs.move(workspaceRef(rt!, dir + sep + "render.mp4"), workspaceRef(rt,out));
     tmp.pop();
     return out;
   } catch (e) {
@@ -267,7 +268,7 @@ export async function render(
     signal.removeEventListener("abort", cancel);
     player.pause();
     for (const m of player.media.values()) URL.revokeObjectURL(m.url);
-    for (const file of tmp) await rt.fs.remove({ path: file }).catch(() => {});
-    await rt.fs.remove({ path: dir }).catch(() => {});
+    for (const file of tmp) await rt.fs.remove(workspaceRef(rt!, file)).catch(() => {});
+    await rt.fs.remove(workspaceRef(rt!, dir)).catch(() => {});
   }
 }

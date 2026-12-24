@@ -13,7 +13,8 @@ jobs:
         with:
           node-version: "22"
       - run: npm install -g pnpm@11.5.0
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:unit
       - run: pnpm build
       - run: pnpm exec playwright install chromium --no-shell
       - run: node --test tests/cu-worker.test.mjs

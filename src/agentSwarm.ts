@@ -13,7 +13,6 @@ import type { Session } from "@websharp/sdk";
 import {
   type DiffInfo,
   type Msg,
-  type PermissionMode,
   type SwarmBoardPost,
   type SwarmSessionState,
   type SwarmWorker,
@@ -21,7 +20,7 @@ import {
   type Tool,
   safeParseArgs,
 } from "./agentTypes";
-import { executeTool, getActiveTools, needsApproval } from "./agentTools";
+import { executeTool, getActiveTools, decideTool, type ToolPolicy } from "./agentTools";
 import { errorText, uid } from "./common";
 import { L } from "./i18n";
 
@@ -36,9 +35,7 @@ export type ChildCompletionFn = (
 export interface ChildEnv {
   rt?: Session;
   cwd: string;
-  permission: PermissionMode;
-  sessionAllowed: Set<string>;
-  guardDangerous: boolean;
+  policy: () => ToolPolicy;
   commandTimeoutMs: number;
   sandboxMode: string;
   platform: string;
@@ -74,16 +71,11 @@ export async function runChildAgentLoop(params: {
   const steps: TimelineStep[] = [];
   const diffs: DiffInfo[] = [];
 
-  const canUseWorkspaceTools = Boolean(env.rt && env.cwd);
-  const childTools = canUseWorkspaceTools
-    ? getActiveTools({
-        includeWorkspace: true,
-        includeSubagent: false,
-        includeSwarm: false,
-        includeComputerUse: false,
-        readOnly,
-      })
-    : [];
+  const childTools = getActiveTools({
+    includeWorkspace: true,
+    includeSubagent: false,
+    readOnly,
+  });
 
   const sysMsg: Msg = {
     role: "system",
@@ -94,7 +86,7 @@ export async function runChildAgentLoop(params: {
     signal.throwIfAborted();
     const reply = await env.complete(
       [sysMsg, ...messages],
-      childTools,
+      env.rt && env.cwd && env.policy().enabled ? childTools : [],
       signal,
       (body, reasoning) => {
         onUpdate({ streamText: body, streamReasoning: reasoning });
@@ -136,50 +128,13 @@ export async function runChildAgentLoop(params: {
         onUpdate({ steps: [...steps] });
       };
 
-      const isReadTool = ["list", "read", "search"].includes(call.function.name);
-      const allowedByPolicy =
-        env.rt &&
-        (isReadTool ||
-          !needsApproval(
-            env.permission,
-            call,
-            env.cwd,
-            env.sessionAllowed,
-            env.guardDangerous,
-          ));
-
-      let resultText = "";
+      const decision = decideTool(env.policy(), call, readOnly ? "reader" : "child");
+      let resultText: string;
       let meta: Msg["meta"];
-      if (!env.rt) {
-        resultText = L(
-          "未连接 Web# 本机运行时，无法执行本地工具",
-          "Web# runtime not connected; cannot run local tool",
-        );
-        updateStep({ status: "error", output: resultText });
-        meta = {
-          kind: "tool",
-          toolName: call.function.name,
-          args,
-          ok: false,
-        };
-      } else if (readOnly && !isReadTool) {
-        resultText = L(
-          `子代理 [${role}] 运行于只读模式，禁止调用 ${call.function.name}`,
-          `Subagent [${role}] is read-only and cannot call ${call.function.name}`,
-        );
-        updateStep({ status: "denied", output: resultText });
-        meta = {
-          kind: "tool",
-          toolName: call.function.name,
-          args,
-          ok: false,
-          denied: true,
-        };
-      } else if (!allowedByPolicy) {
-        resultText = L(
-          `当前权限模式 (${env.permission}) 限制子代理自动执行 ${call.function.name}；请将权限切换为 Auto/Full Access 或由主 Agent 执行。`,
-          `Permission mode (${env.permission}) blocks subagent from running ${call.function.name} automatically; switch to Auto/Full Access or run in main agent.`,
-        );
+      if (!env.rt || decision !== "allow") {
+        resultText = decision === "ask"
+          ? L("此操作需要用户批准，请交给主 Agent。", "Approval required. Return this action to the main agent.")
+          : L("此子任务无权使用该工具。", "This tool is unavailable to this subtask.");
         updateStep({ status: "denied", output: resultText });
         meta = {
           kind: "tool",

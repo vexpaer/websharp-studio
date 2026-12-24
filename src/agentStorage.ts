@@ -1,3 +1,4 @@
+import { workspaceRef } from "./workspace";
 import type { Session } from "@websharp/sdk";
 import { type AgentPrefs, type Thread, DEFAULT_PREFS } from "./agentTypes";
 import { L } from "./i18n";
@@ -18,29 +19,20 @@ export function loadPrefs(): AgentPrefs {
   } catch {
     raw = {};
   }
-  const legacyTheme = localStorage.getItem("agent.theme");
-  const legacyPerm = localStorage.getItem("agent.permission");
-
   return {
     ...DEFAULT_PREFS,
-    ...(legacyTheme === "dark" ||
-    legacyTheme === "light" ||
-    legacyTheme === "system"
-      ? { theme: legacyTheme }
-      : {}),
-    ...(legacyPerm === "ask" || legacyPerm === "auto" || legacyPerm === "full"
-      ? { permission: legacyPerm }
-      : {}),
     ...raw,
-    // Always default to unlimited steps unless explicitly changed via new schema
-    maxRounds: 0,
+    computerUseEnabled: false,
+    permission: raw?.permission === "auto" ? "auto" : "ask",
   };
 }
 
 export function savePrefs(prefs: AgentPrefs) {
-  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  localStorage.setItem("agent.theme", prefs.theme);
-  localStorage.setItem("agent.permission", prefs.permission);
+  localStorage.setItem(PREFS_KEY, JSON.stringify({
+    ...prefs,
+    computerUseEnabled: false,
+    permission: prefs.permission === "auto" ? "auto" : "ask",
+  }));
 }
 
 function joinPath(dir: string, file: string): string {
@@ -112,7 +104,7 @@ export async function writeThreadsToDir(
   const filePath = joinPath(dir, INDEX_FILE);
   const payload = JSON.stringify(buildBackupBundle(threads), null, 2);
   const w = (
-    await rt.fs.write({ path: filePath }, { mode: "replace" })
+    await rt.fs.write(workspaceRef(rt!, filePath), { mode: "replace" })
   ).getWriter();
   await w.write(new TextEncoder().encode(payload));
   await w.close();
@@ -126,7 +118,7 @@ export async function readThreadsFromDir(
   if (!dir.trim())
     throw Error(L("请选择有效的本地目录", "Please select a valid local folder"));
   const filePath = joinPath(dir, INDEX_FILE);
-  const text = await new Response(await rt.fs.read({ path: filePath })).text();
+  const text = await new Response(await rt.fs.read(workspaceRef(rt!, filePath))).text();
   return parseBackupBundle(text);
 }
 

@@ -268,18 +268,8 @@ export function mount(app: App, View: ComponentType) {
         autoConnect((s, level) => {
           session(s);
           access(level);
-          if (!s) {
-            setSandboxMode("");
-            setPlatform("");
-          } else {
-            void s
-              .info()
-              .then((info) => {
-                setSandboxMode(info.sandboxMode ?? "sandbox");
-                setPlatform(info.platform ?? "");
-              })
-              .catch(() => {});
-          }
+          setSandboxMode(s?.initial.sandboxMode ?? "");
+          setPlatform(s?.initial.platform ?? "");
         }),
       [],
     );
@@ -359,7 +349,7 @@ export function mount(app: App, View: ComponentType) {
                       setPlatform("");
                     } else {
                       const s = await connect();
-                      const info = await s.info();
+                      const info = s.initial;
                       access(info.mode);
                       setSandboxMode(info.sandboxMode ?? "sandbox");
                       setPlatform(info.platform ?? "");
@@ -647,18 +637,18 @@ export function editing(e: KeyboardEvent) {
 
 export async function nativeFile(rt: Session) {
   const ref = await rt.fs.select({ kind: "file", access: "read" });
-  const blob = await new Response(await rt.fs.read(ref)).blob();
+  const blob = await new Response(await rt.fs.read(ref.ref)).blob();
   return new File(
     [blob],
-    ref.path?.split(/[\\/]/).pop() || L("本地文件", "Local file"),
+    ref.displayPath.split(/[\\/]/).pop() || L("本地文件", "Local file"),
   );
 }
 
 export async function saveNative(rt: Session, blob: Blob, name: string) {
   const dir = await rt.fs.select({ kind: "directory", access: "create" });
-  if (!dir.path || /[<>:"/\\|?*]/.test(name))
+  if (!dir.displayPath || /[<>:"/\\|?*]/.test(name))
     throw Error(L("请使用有效的文件名", "Please use a valid filename"));
-  const target = rt.fs.child(dir, name);
+  const target = rt.fs.child(dir.ref, name);
   await blob.stream().pipeTo(await rt.fs.write(target, { mode: "create" }));
 }
 

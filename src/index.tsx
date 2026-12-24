@@ -213,6 +213,9 @@ const STUDIO_APPS: StudioApp[] = [
   },
 ];
 
+// A cold native host may still be starting when the portal opens.
+const probeRuntime = () => probe({ timeoutMs: 3500 });
+
 function StudioPortal() {
   const { lang, pref, setPref, t } = useLang();
 
@@ -256,10 +259,9 @@ function StudioPortal() {
     );
   }, [lang]);
 
-  // Passive side-effect-free runtime detection
   useEffect(() => {
     let alive = true;
-    void probe()
+    void probeRuntime()
       .then((res) => {
         if (alive) setRuntimeProbe(res);
       })
@@ -400,7 +402,7 @@ function StudioPortal() {
                   )
             }
             onClick={() => {
-              void probe()
+              void probeRuntime()
                 .then((res) => setRuntimeProbe(res))
                 .catch(() => {});
             }}
@@ -870,7 +872,7 @@ function StudioPortal() {
         </section>
 
         <footer className="ntFooter">
-          <span>Web# Studio · Protocol v2 · v0.1.2</span>
+          <span>Web# Studio · Protocol v3</span>
           <div className="ntFooterLinks">
             <a
               href="https://github.com/vexpaer/WebSharp"

@@ -1,3 +1,4 @@
+import { workspaceRef } from "./workspace";
 /**
  * Universal Multi-Format File Preview Engine for Web# Agent Right Sidebar.
  *
@@ -597,7 +598,7 @@ async function readBytes(
   maxBytes?: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const stream = await rt.fs.read(
-    { path: fullPath },
+    workspaceRef(rt!, fullPath),
     maxBytes ? { length: String(maxBytes) } : undefined,
   );
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -617,7 +618,7 @@ export async function loadWorkspaceFilePreview(
   try {
     let size = -1;
     try {
-      const st = await rt.fs.stat({ path: fullPath });
+      const st = await rt.fs.stat(workspaceRef(rt!, fullPath));
       if (st && st.size !== undefined) size = Number(st.size);
     } catch {
       /* proceed without stat size */

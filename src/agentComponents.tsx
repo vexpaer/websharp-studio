@@ -24,9 +24,6 @@ import {
   Wrench,
   MessageSquareText,
   Monitor,
-  Camera,
-  MousePointerClick,
-  Keyboard,
   Bot,
   Network,
   ExternalLink,
@@ -178,15 +175,7 @@ export function ToolIcon({
       return <FolderTree className={"actIcon" + errCls} />;
     case "search":
       return <Search className={"actIcon" + errCls} />;
-    case "computer_screenshot":
-      return <Camera className={"actIcon" + errCls} />;
-    case "computer_mouse":
-      return <MousePointerClick className={"actIcon" + errCls} />;
-    case "computer_keyboard":
-      return <Keyboard className={"actIcon" + errCls} />;
     case "computer":
-    case "computer_windows":
-    case "computer_ui_tree":
       return <Monitor className={"actIcon" + errCls} />;
     default:
       return status === "error" ? (
@@ -1154,7 +1143,7 @@ export function PermissionControl({
       </button>
       {open && (
         <div className="permPopover" role="menu">
-          <div className="permPopHead">{t("权限模式", "Permission Mode")}</div>
+          <div className="permPopHead">{t("Agent 审批", "Agent approvals")}</div>
           {(["ask", "auto", "full"] as PermissionMode[]).map((mode) => {
             const info = getPermissionInfo(mode);
             const ItemIcon =

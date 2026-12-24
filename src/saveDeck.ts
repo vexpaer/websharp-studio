@@ -1,3 +1,4 @@
+import { pickPath, workspaceRef } from "./workspace";
 import { useRef, useState } from "react";
 import { download, errorText, useApp } from "./common";
 import { L, useLang } from "./i18n";
@@ -84,7 +85,7 @@ export function useDeckSave(deck: Deck) {
           throw Error(
             L("请重新连接 Web#，或另存副本", "Reconnect Web# or Save As"),
           );
-        const ref = { path: destination.path };
+        const ref = workspaceRef(rt!, destination.path);
         const blob = await exportDeck(deck);
         if ((await rt.fs.stat(ref)).modifiedAt !== destination.modified)
           throw Error(conflict);
@@ -200,7 +201,7 @@ export function useDeckSave(deck: Deck) {
         : target.current.handle.name),
     pickNative: rt
       ? async (open: Open) => {
-          const { path } = await rt.fs.select({
+          const path = await pickPath(rt,{
             kind: "file",
             access: "readwrite",
           });
@@ -208,8 +209,8 @@ export function useDeckSave(deck: Deck) {
             throw Error(
               L("请选择 PPTX 演示文稿", "Please select a PPTX presentation"),
             );
-          const { modifiedAt } = await rt.fs.stat({ path });
-          const blob = await new Response(await rt.fs.read({ path })).blob();
+          const { modifiedAt } = await rt.fs.stat(workspaceRef(rt!, path));
+          const blob = await new Response(await rt.fs.read(workspaceRef(rt!, path))).blob();
           await open(new File([blob], path.split(/[\\/]/).pop()!), {
             path,
             modified: modifiedAt,

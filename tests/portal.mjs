@@ -33,7 +33,7 @@ try {
     );
   }
   const indexHtml = readFileSync(resolve("dist/pages/index.html"), "utf8");
-  assert.match(indexHtml, /<meta name="websharp" content="v2">/);
+  assert.match(indexHtml, /<meta name="websharp" content="runtime">/);
   assert.match(indexHtml, /<meta name="description"/);
   assert.match(indexHtml, /<link rel="icon" type="image\/svg\+xml"/);
   const privacyHtml = readFileSync(resolve("dist/pages/privacy.html"), "utf8");
@@ -53,7 +53,18 @@ try {
     console.error(e.stack);
   });
 
+  // A cold host can take longer than the SDK's default quick probe.
+  await page.addInitScript(() => {
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== window || data?.bridge !== "websharp.request" || data.op !== "session.probe") return;
+      setTimeout(() => window.postMessage({
+        bridge: "websharp.response", id: data.id, ok: true,
+        result: { available: true, sandboxMode: "sandbox" },
+      }, "/"), 1100);
+    });
+  });
   await page.goto(pathToFileURL(resolve("dist/pages/index.html")).href);
+  await page.getByText("Web# 就绪 · 沙箱").waitFor();
   await page.locator("h1.ntTitle").waitFor();
   assert.equal(await page.locator(".ntCard").count(), 8);
   await page.screenshot({ path: "dist/qa/portal-light-zh.png", fullPage: true });

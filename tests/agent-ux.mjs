@@ -12,6 +12,60 @@ const errors = [];
 mkdirSync("dist/qa", { recursive: true });
 
 try {
+  // A saved folder name survives a reload. Its grant and Agent overrides do not.
+  const restored = await browser.newPage({ locale: "zh-CN" });
+  restored.setDefaultTimeout(7000);
+  restored.on("pageerror", (error) => errors.push(error.message));
+  await restored.route(/^https?:/, (route) => route.abort());
+  await restored.addInitScript(() => {
+    window.calls = [];
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, key) {
+      if (key === "studio.agent.1" && value.some(t => t.cwd === "C:\\Notes")) {
+        this.transaction.addEventListener("complete", () => { window.savedWorkspace = true; });
+      }
+      return put.apply(this, arguments);
+    };
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== window || data?.bridge !== "websharp.request") return;
+      const { op, id } = data;
+      window.calls.push(op);
+      const result = {
+        "session.open": crypto.randomUUID(),
+        "session.info": { mode: "basic", sandboxMode: "sandbox", platform: "windows", capabilities: ["fs.select","fs.list"] },
+        "fs.select": { displayPath: "C:\\Notes", ref: {root:"selection:notes",path:""} },
+        "fs.list": { items: [] },
+      }[op];
+      window.postMessage({ bridge:"websharp.response", id, ok: true, result }, "/");
+    });
+  });
+  await restored.goto(pathToFileURL(resolve("release/WebSharp-Studio/agent.html")).href);
+  await restored.waitForFunction(() => window.calls.includes("session.info"));
+  await restored.locator(".wsBtn").first().click();
+  await restored.waitForFunction(() => window.calls.includes("fs.list"));
+  const command = restored.locator(".composer textarea").first();
+  await command.fill("/mode full");
+  await command.press("Enter");
+  await restored.locator(".permBtn.perm-full").waitFor();
+  assert.equal(await restored.evaluate(() => window.calls.some(op=>op.startsWith("grant."))), false);
+  await restored.waitForFunction(() => window.savedWorkspace === true);
+  await restored.reload();
+  await restored.waitForFunction(() => window.calls.includes("session.info"));
+  await restored.getByText("重新选择工作区", {exact:true}).first().waitFor();
+  await command.waitFor();
+  await restored.locator(".permBtn.perm-ask").waitFor();
+  assert.deepEqual(await restored.evaluate(() => window.calls), ["session.open", "session.info"]);
+  await restored.locator(".wsBtn").first().click();
+  await restored.waitForFunction(() => window.calls.includes("fs.list"));
+  await command.fill("/mode full");
+  await command.press("Enter");
+  await restored.locator(".permBtn.perm-full").waitFor();
+  await command.fill("/new");
+  await command.press("Enter");
+  await restored.locator(".permBtn.perm-ask").waitFor();
+  await restored.close();
+  console.log("PASS Agent reload, workspace reselection and temporary approval scope");
+
   // 1. Verify all 8 Studio HTML pages embed inline SVG favicons, styles, and websharp meta hint
   for (const name of [
     "agent",
@@ -35,7 +89,7 @@ try {
     assert.match(html, /<style>/, `Missing inlined style in ${name}.html`);
     assert.match(
       html,
-      /<meta name="websharp" content="v2">/,
+      /<meta name="websharp" content="runtime">/,
       `Missing websharp meta in ${name}.html`,
     );
   }

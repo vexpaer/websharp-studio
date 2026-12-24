@@ -1234,7 +1234,7 @@ function PromptNotebook() {
     if (!rt) return;
     run(async () => {
       const dir = await rt.fs.select({ kind: "directory", access: "readwrite" });
-      const target = rt.fs.child(dir, "websharp-prompts.json");
+      const target = rt.fs.child(dir.ref, "websharp-prompts.json");
       const blob = new Blob([JSON.stringify(lib, null, 2)], {
         type: "application/json",
       });
@@ -1253,7 +1253,7 @@ function PromptNotebook() {
     if (!rt) return;
     run(async () => {
       const ref = await rt.fs.select({ kind: "file", access: "read" });
-      const text = await new Response(await rt.fs.read(ref)).text();
+      const text = await new Response(await rt.fs.read(ref.ref)).text();
       const parsed = JSON.parse(text);
       if (!parsed || !Array.isArray(parsed.items)) {
         throw new Error(
@@ -1261,7 +1261,7 @@ function PromptNotebook() {
         );
       }
       updateLibrary(() => parsed);
-      setSyncPath(ref.path);
+      setSyncPath(ref.displayPath);
       notice(
         t(
           `已从本机载入 ${parsed.items.length} 条提示词`,

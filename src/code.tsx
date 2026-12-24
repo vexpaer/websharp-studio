@@ -1,3 +1,4 @@
+import { pickPath, workspaceRef } from "./workspace";
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import { EditorView } from "@codemirror/view";
 import { type EditorState } from "@codemirror/state";
@@ -381,7 +382,7 @@ function Code() {
     const items: Row[] = [];
     let cursor: string | undefined;
     do {
-      const page = await rt!.fs.list({ path }, { cursor });
+      const page = await rt!.fs.list(workspaceRef(rt!, path), { cursor });
       for (const f of page.items)
         if (f.kind !== "other")
           items.push({
@@ -397,9 +398,7 @@ function Code() {
   }
   async function directory() {
     if (!rt) return settings();
-    const path = (
-      await rt.fs.select({ kind: "directory", access: "readwrite" })
-    ).path;
+    const path = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
     if (path) {
       const files = await list(path, 0);
       folder(path);
@@ -428,13 +427,13 @@ function Code() {
     }
     const prev = docs.current.find((d) => d.path === path);
     if (prev) return activate(prev);
-    const stat = await rt.fs.stat({ path });
+    const stat = await rt.fs.stat(workspaceRef(rt!, path));
     if (Number(stat.size) > 16 * 1024 * 1024)
       throw Error(L("单个文件上限 16 MiB", "Maximum file size is 16 MiB"));
     await read(
       base(path),
       new Uint8Array(
-        await new Response(await rt.fs.read({ path })).arrayBuffer(),
+        await new Response(await rt.fs.read(workspaceRef(rt!, path))).arrayBuffer(),
       ),
       { path, mtime: stat.modifiedAt },
     );
@@ -462,7 +461,7 @@ function Code() {
           throw Error(
             L("请连接 Web# 或另存为", "Connect Web# or use Save As"),
           );
-        const ref = { path: d.path };
+        const ref = workspaceRef(rt!, d.path);
         if ((await rt.fs.stat(ref)).modifiedAt !== d.mtime)
           throw Error(conflict);
         await blob.stream().pipeTo(await rt.fs.write(ref, { mode: "replace" }));

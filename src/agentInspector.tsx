@@ -1,3 +1,4 @@
+import { workspaceRef } from "./workspace";
 import { useState, useEffect, useRef } from "react";
 import type { Session } from "@websharp/sdk";
 import {
@@ -209,7 +210,7 @@ export function RightInspectorSidebar({
     if (!rt || !pathToLoad) return;
     setLoadingDir(true);
     try {
-      const res = await rt.fs.list({ path: pathToLoad }, { limit: 400 });
+      const res = await rt.fs.list(workspaceRef(rt!, pathToLoad), { limit: 400 });
       const sorted = [...res.items].sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
         return a.name.localeCompare(b.name);

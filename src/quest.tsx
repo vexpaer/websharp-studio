@@ -620,10 +620,10 @@ function PermissionQuest() {
     const t0 = performance.now();
     try {
       const dir = await rt.fs.select({ kind: "directory", access: "create" });
-      setPickedDir(dir);
-      const trophyRef = rt.fs.child(dir, "websharp-quest-trophy.txt");
-      const content = `Web# Permission Quest Trophy\nScore: ${score}\nOrbs: ${orbsCollected}\nPathRef root: ${dir.root ?? "selection"}\nTimestamp: ${new Date().toISOString()}\n`;
-      const stream = await rt.fs.write(trophyRef, { mode: "replace" });
+      setPickedDir(dir.ref);
+      const trophyRef = rt.fs.child(dir.ref, "websharp-quest-trophy.txt");
+      const content = `Web# Permission Quest Trophy\nScore: ${score}\nOrbs: ${orbsCollected}\nPathRef root: ${dir.ref.root}\nTimestamp: ${new Date().toISOString()}\n`;
+      const stream = await rt.fs.write(trophyRef, { mode: "create" });
       await new Blob([content]).stream().pipeTo(stream);
       const ms = Math.round(performance.now() - t0);
       setStageOutput(
@@ -637,7 +637,7 @@ function PermissionQuest() {
         kind: "ok",
         code: "SELECTION_SCOPED",
         ms,
-        summary: `selectionId=${dir.selectionId ?? "scoped"} -> websharp-quest-trophy.txt`,
+        summary: `selectionId=${dir.ref.root} -> websharp-quest-trophy.txt`,
       });
       markStage(
         2,
@@ -1607,8 +1607,8 @@ function PermissionQuest() {
             ) : capabilities.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--q-muted)", padding: 12 }}>
                 {t(
-                  "连接 Web# 本机运行时后，这里会展示运行时动态声明的全部 Protocol v2 能力位（session.has）。",
-                  "Connect Web# runtime to inspect all dynamically advertised Protocol v2 capability flags (session.has).",
+                  "连接 Web# 本机运行时后，这里会展示运行时动态声明的全部 Protocol v3 能力位（session.has）。",
+                  "Connect Web# runtime to inspect all dynamically advertised Protocol v3 capability flags (session.has).",
                 )}
               </div>
             ) : (

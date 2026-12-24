@@ -1,3 +1,4 @@
+import { pickedRef, pickPath, workspaceRef } from "./workspace";
 import { request } from "./model";
 import { useRef, useState, useEffect, useMemo, useCallback } from "react";
 import {
@@ -87,7 +88,8 @@ import {
 import {
   executeTool,
   getActiveTools,
-  needsApproval,
+  decideTool,
+  type ToolPolicy,
   revertDiff,
 } from "./agentTools";
 import {
@@ -496,7 +498,7 @@ function Agent() {
     { rt, mode, sandboxMode, platform, run, notice, settings } = useApp(),
     { lang, t } = useLang();
 
-  const [prefs, setPrefsState] = useState<AgentPrefs>(loadPrefs);
+  const [defaults, setPrefsState] = useState<AgentPrefs>(loadPrefs);
   const [id, select] = useState(localStorage.getItem("agent.thread") || ""),
     [side, toggle] = useState(false),
     [editing, config] = useState(false),
@@ -510,8 +512,7 @@ function Agent() {
     [url, endpoint] = useState(localStorage.getItem("agent.api") || ""),
     [token, auth] = useState(""),
     [model, name] = useState(localStorage.getItem("agent.model") || ""),
-    [cwd, folder] = useState(localStorage.getItem("agent.cwd") || ""),
-    [allow, enable] = useState(localStorage.getItem("agent.allow") === "on"),
+    [toolSetting, setToolSetting] = useState(() => localStorage.getItem("agent.allow")),
     [files, attach] = useState<File[]>([]),
     [dragging, setDragging] = useState(false),
     [pending, ask] = useState<{
@@ -524,7 +525,6 @@ function Agent() {
       index: number;
     } | null>(null),
     [syncStatus, setSyncStatus] = useState(""),
-    [sessionAllowedList, setSessionAllowedList] = useState<string[]>([]),
     [gptAuth, setGptAuth] = useState<GptAuthSession | null>(loadGptAuth),
     [gptClientId, setGptClientIdState] = useState(
       () => loadGptOAuthConfig().clientId,
@@ -533,7 +533,6 @@ function Agent() {
     [gptLoginUrl, setGptLoginUrl] = useState(""),
     [gptCallbackInput, setGptCallbackInput] = useState(""),
     [cuRunning, setCuRunning] = useState(computerUse.isRunning),
-    [cuMode, setCuMode] = useState(false),
     [cuSnapshot, setCuSnapshot] = useState<CuSnapshotMeta | null>(
       computerUse.latestSnapshot,
     ),
@@ -553,6 +552,25 @@ function Agent() {
   const [fallback] = useState(fresh);
   const thread =
     project.data.find((th) => th.id === id) || project.data[0] || fallback;
+
+  const recent = thread.cwd ?? "";
+  const selection = rt && pickedRef(rt, recent);
+  const cwd = selection ? recent : "";
+  const scope = useMemo(() => ({}), [rt, thread.id, selection, toolSetting]);
+  const [fullFor, setFullFor] = useState<object>();
+  const [desktopFor, setDesktopFor] = useState<object>();
+  const cuMode = desktopFor === scope && sandboxMode === "unsandboxed";
+  const allow = toolSetting === null ? Boolean(cwd || cuMode) : toolSetting === "on";
+  const prefs = useMemo<AgentPrefs>(() => ({
+    ...defaults,
+    permission: fullFor === scope ? "full" : defaults.permission,
+    computerUseEnabled: cuMode,
+  }), [fullFor, scope, defaults, cuMode]);
+  const [approvalEpoch, resetApprovals] = useState(0);
+  const sessionAllowed = useMemo(
+    () => new Set<string>(),
+    [scope, prefs.permission, prefs.guardDangerous, prefs.computerUseEnabled, approvalEpoch],
+  );
 
   const [models, list] = useState<Model[]>([]),
     [loading, fetching] = useState(false),
@@ -577,10 +595,9 @@ function Agent() {
   const field = useRef<HTMLTextAreaElement>(null);
   const scrollBox = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
-  const sessionAllowed = useRef<Set<string>>(new Set());
   const queuedRef = useRef("");
   queuedRef.current = queued;
-  const loadedDiskDir = useRef("");
+  const [syncSession, setSyncSession] = useState<typeof rt>();
   const pkceRef = useRef<PkceState | null>(null);
   const oauthAbortRef = useRef<AbortController | null>(null);
   const swarmRuntimeRef = useRef<SwarmRuntime | null>(null);
@@ -596,8 +613,6 @@ function Agent() {
   modelRef.current = model;
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
-  const allowRef = useRef(allow);
-  allowRef.current = allow;
   const nativeRef = useRef(native);
   nativeRef.current = native;
   const instructionsRef = useRef(instructions);
@@ -630,12 +645,21 @@ function Agent() {
   }, []);
 
   const updatePrefs = useCallback((patch: Partial<AgentPrefs>) => {
+    if (patch.computerUseEnabled !== undefined) {
+      if (patch.computerUseEnabled && toolSetting === "off") return;
+      setDesktopFor(patch.computerUseEnabled ? scope : undefined);
+      return;
+    }
+    if (patch.permission) {
+      setFullFor(patch.permission === "full" ? scope : undefined);
+      if (patch.permission === "full") return;
+    }
     setPrefsState((prev) => {
       const next = { ...prev, ...patch };
       savePrefs(next);
       return next;
     });
-  }, []);
+  }, [scope, toolSetting]);
 
   // Subscribe to Computer Use resident worker lifecycle, live screen snapshot & global Esc abort
   useEffect(() => computerUse.onChange(setCuRunning), []);
@@ -654,12 +678,8 @@ function Agent() {
     [],
   );
   useEffect(() => {
-    if (!rt) void computerUse.stop();
-  }, [rt]);
-  useEffect(() => {
     return () => {
       oauthAbortRef.current?.abort();
-      void computerUse.stop();
     };
   }, []);
 
@@ -672,36 +692,10 @@ function Agent() {
     return () => mq.removeEventListener("change", apply);
   }, [prefs.theme, prefs.width, prefs.fontSize]);
 
-  // Auto-load from configured local storage directory once Web# connects
+  // Sync is armed by an explicit load or migration in this runtime session.
+  const canSync = Boolean(rt && syncSession === rt && prefs.storageDir);
   useEffect(() => {
-    if (
-      !project.ready ||
-      !rt ||
-      !prefs.storageDir ||
-      loadedDiskDir.current === prefs.storageDir
-    ) {
-      return;
-    }
-    loadedDiskDir.current = prefs.storageDir;
-    readThreadsFromDir(rt, prefs.storageDir)
-      .then((diskThreads) => {
-        const merged = mergeThreads(project.data, diskThreads);
-        project.replace(merged);
-        setSyncStatus(
-          L(
-            "已从本机目录同步载入 " + diskThreads.length + " 段对话",
-            `Synced ${diskThreads.length} threads from local folder`,
-          ),
-        );
-      })
-      .catch(() => {});
-  }, [project.ready, rt, prefs.storageDir]);
-
-  // Debounced auto-sync to local folder when storageDir is configured
-  useEffect(() => {
-    if (!project.ready || !rt || !prefs.storageDir) {
-      return;
-    }
+    if (!project.ready || !rt || !canSync) return;
     const timer = setTimeout(() => {
       writeThreadsToDir(rt, prefs.storageDir, project.data)
         .then(() => {
@@ -715,7 +709,7 @@ function Agent() {
         });
     }, 900);
     return () => clearTimeout(timer);
-  }, [project.data, project.ready, rt, prefs.storageDir]);
+  }, [project.data, project.ready, rt, prefs.storageDir, canSync]);
 
   // Close quick model dropdown on outside click or Escape
   useEffect(() => {
@@ -743,7 +737,7 @@ function Agent() {
     }
     let alive = true;
     rt.fs
-      .list({ path: cwd })
+      .list(workspaceRef(rt!, cwd))
       .then((res) => {
         if (alive) {
           setWsFiles(
@@ -767,17 +761,13 @@ function Agent() {
     };
   }, [rt, cwd]);
 
-  // Restore per-thread workspace, swarm mode, and computer-use mode when switching threads
+  // Only the orchestration preference follows the saved conversation.
   useEffect(() => {
-    if (thread.cwd && thread.cwd !== cwd) {
-      folder(thread.cwd);
-    }
     setSwarmState((prev) =>
       prev.active === Boolean(thread.swarmMode)
         ? prev
         : { ...createEmptySwarm(), active: Boolean(thread.swarmMode) },
     );
-    setCuMode(Boolean(thread.cuMode));
     swarmRuntimeRef.current = null;
   }, [thread.id]);
 
@@ -812,12 +802,26 @@ function Agent() {
           .slice(0, 8)
       : [];
 
-  const cuEnabled = Boolean(
-    (cuMode || prefs.computerUseEnabled) && sandboxMode === "unsandboxed",
-  );
-  const workspaceToolsActive =
-    !!rt &&
-    (allow || prefs.permission === "auto" || prefs.permission === "full");
+  const workspaceToolsActive = Boolean(rt && allow);
+  const cuEnabled = workspaceToolsActive && cuMode;
+  const policy = {
+    enabled: workspaceToolsActive,
+    cwd,
+    permission: prefs.permission,
+    guardDangerous: prefs.guardDangerous,
+    sessionAllowed,
+    computerUse: cuEnabled,
+  } satisfies ToolPolicy;
+  const live = useRef({ scope, policy });
+  live.current = { scope, policy };
+
+  // An in-flight reply cannot use a different thread, picker grant or connection.
+  function currentPolicy() {
+    const current = live.current;
+    return current.scope === scope
+      ? current.policy
+      : { ...current.policy, enabled: false, computerUse: false };
+  }
 
   const activeTools = useMemo(
     () =>
@@ -840,10 +844,7 @@ function Agent() {
   const buildSystemMsg = useCallback(
     (swarmActive: boolean, goalText?: string, cuActive?: boolean): Msg => {
       const curCwd = cwdRef.current;
-      const curCu = Boolean(
-        (cuActive || prefsRef.current.computerUseEnabled) &&
-          sandboxModeRef.current === "unsandboxed",
-      );
+      const curCu = !!cuActive;
       return {
         role: "system",
         content:
@@ -866,14 +867,13 @@ function Agent() {
   );
 
   const system = useMemo(
-    () => buildSystemMsg(swarmState.active, thread.goal, cuMode),
+    () => buildSystemMsg(swarmState.active, thread.goal, cuEnabled),
     [
       buildSystemMsg,
       swarmState.active,
       thread.goal,
       cwd,
       instructions,
-      cuMode,
       cuEnabled,
     ],
   );
@@ -976,10 +976,6 @@ function Agent() {
 
   function updatePermission(next: PermissionMode) {
     updatePrefs({ permission: next });
-    if (next === "auto" || next === "full") {
-      enable(true);
-      localStorage.setItem("agent.allow", "on");
-    }
     notice(
       t("权限模式已切换为 ", "Permission mode switched to ") +
         getPermissionInfo(next).label,
@@ -1032,6 +1028,7 @@ function Agent() {
   }
 
   function reset(th: Thread) {
+    abort.current?.abort();
     select(th.id);
     localStorage.setItem("agent.thread", th.id);
     toggle(false);
@@ -1135,6 +1132,15 @@ function Agent() {
     setAtBottom(near);
   }
 
+  useEffect(() => () => {
+    abort.current?.abort();
+    void computerUse.stop();
+  }, [thread.id, rt, cwd]);
+
+  useEffect(() => {
+    if (!cuEnabled && computerUse.isRunning) void computerUse.stop();
+  }, [cuEnabled]);
+
   function change(th: Thread) {
     const updated = { ...th, updatedAt: Date.now() };
     project.change(
@@ -1185,12 +1191,10 @@ function Agent() {
       settings();
       return;
     }
-    const picked = (
-      await rt.fs.select({ kind: "directory", access: "readwrite" })
-    ).path;
+    const picked = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
     if (!picked) return;
     const targetPath = await writeThreadsToDir(rt, picked, project.data);
-    loadedDiskDir.current = picked;
+    setSyncSession(rt);
     updatePrefs({ storageDir: picked });
     setSyncStatus(t("已迁移并切换保存位置：", "Migrated storage to: ") + targetPath);
     notice(
@@ -1206,14 +1210,12 @@ function Agent() {
       settings();
       return;
     }
-    const picked = (
-      await rt.fs.select({ kind: "directory", access: "readwrite" })
-    ).path;
+    const picked = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
     if (!picked) return;
     const loaded = await readThreadsFromDir(rt, picked);
     const merged = mergeThreads(project.data, loaded);
     project.replace(merged);
-    loadedDiskDir.current = picked;
+    setSyncSession(rt);
     updatePrefs({ storageDir: picked });
     if (merged[0]) reset(merged[0]);
     setSyncStatus(
@@ -1231,7 +1233,10 @@ function Agent() {
   }
 
   async function handleSyncNow() {
-    if (!rt || !prefs.storageDir) return;
+    if (!rt || !canSync) {
+      notice(t("请先重新载入对话目录", "Reconnect the conversation folder first"));
+      return;
+    }
     await writeThreadsToDir(rt, prefs.storageDir, project.data);
     setSyncStatus(
       t("已手动同步 · ", "Synced · ") + new Date().toLocaleTimeString(),
@@ -1240,7 +1245,7 @@ function Agent() {
   }
 
   function handleDisconnectFolder() {
-    loadedDiskDir.current = "";
+    setSyncSession(undefined);
     updatePrefs({ storageDir: "" });
     setSyncStatus(
       t(
@@ -1406,8 +1411,7 @@ function Agent() {
     abort.current?.abort();
     pending?.resolve("deny");
     await computerUse.stop();
-    setCuMode(false);
-    change({ ...thread, cuMode: false });
+    updatePrefs({ computerUseEnabled: false });
     notice(t("已退出 Computer Use 模式", "Exited Computer Use mode"));
   }
 
@@ -1419,8 +1423,8 @@ function Agent() {
     if (sandboxMode !== "unsandboxed") {
       fail(
         t(
-          "Computer Use 需要宿主机桌面权限：请先在 Web# 扩展管理中心将此页切换为「无沙箱（完全信任）」。",
-          'Computer Use requires host desktop access. Switch this page to "Unsandboxed" in the Web# Extension Dashboard first.',
+          "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
+          'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
         ),
       );
       return;
@@ -1451,15 +1455,14 @@ function Agent() {
     if (sandboxMode !== "unsandboxed") {
       fail(
         t(
-          "Computer Use 需要宿主机桌面权限：请先在 Web# 扩展管理中心将此页切换为「无沙箱（完全信任）」。",
-          'Computer Use requires host desktop access. Switch this page to "Unsandboxed" in the Web# Extension Dashboard first.',
+          "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
+          'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
         ),
       );
       return;
     }
-    setCuMode(true);
+    if (toolSetting === "off") return fail(t("请先开启本地工具", "Enable local tools first"));
     updatePrefs({ computerUseEnabled: true });
-    change({ ...thread, cuMode: true });
     openRightSidebar("files");
     notice(
       t(
@@ -1540,9 +1543,7 @@ function Agent() {
     return {
       rt: rtRef.current,
       cwd: cwdRef.current,
-      permission: curPrefs.permission,
-      sessionAllowed: sessionAllowed.current,
-      guardDangerous: curPrefs.guardDangerous,
+      policy: currentPolicy,
       commandTimeoutMs: curPrefs.commandTimeoutSec * 1000,
       sandboxMode: sandboxModeRef.current,
       platform: platformRef.current,
@@ -1695,7 +1696,7 @@ function Agent() {
     if (!rawTrim && !files.length) return;
 
     let activateSwarmForTurn = swarmStateRef.current.active;
-    let activateCuForTurn = cuMode || prefsRef.current.computerUseEnabled;
+    let startDesktop = false;
     let effectiveRaw = draft;
 
     if (cmd.startsWith("/")) {
@@ -1714,15 +1715,14 @@ function Agent() {
         if (sandboxMode !== "unsandboxed") {
           return fail(
             t(
-              "Computer Use 需要宿主机桌面权限：请先在 Web# 扩展管理中心将此页切换为「无沙箱（完全信任）」。",
-              'Computer Use requires host desktop access. Switch this page to "Unsandboxed" in the Web# Extension Dashboard first.',
+              "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
+              'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
             ),
           );
         }
-        activateCuForTurn = true;
-        setCuMode(true);
+        if (toolSetting === "off") return fail(t("请先开启本地工具", "Enable local tools first"));
+        startDesktop = true;
         updatePrefs({ computerUseEnabled: true });
-        change({ ...thread, cuMode: true });
         openRightSidebar("files");
         effectiveRaw = taskText;
       }
@@ -1837,7 +1837,6 @@ function Agent() {
         ...baseThread,
         cwd: cwdRef.current || baseThread.cwd,
         swarmMode: activateSwarmForTurn,
-        cuMode: activateCuForTurn,
         usage: lastUsage
           ? {
               count: lastUsage.totalTokens,
@@ -1874,17 +1873,11 @@ function Agent() {
       // Unlimited rounds loop (no artificial max-step cap!)
       for (;;) {
         ctrl.signal.throwIfAborted();
-        const curPrefs = prefsRef.current;
         const curRt = rtRef.current;
-        const curWsTools =
-          !!curRt &&
-          (allowRef.current ||
-            curPrefs.permission === "auto" ||
-            curPrefs.permission === "full");
-        const curCu = Boolean(
-          (activateCuForTurn || curPrefs.computerUseEnabled) &&
-            sandboxModeRef.current === "unsandboxed",
-        );
+        const current = currentPolicy();
+        const curWsTools = current.enabled;
+        const curCu = (startDesktop && live.current.scope === scope) || current.computerUse;
+        startDesktop = false;
         const turnTools = getActiveTools({
           includeWorkspace: curWsTools,
           includeSubagent: true,
@@ -2209,52 +2202,32 @@ function Agent() {
           }
 
           // 3) Local workspace & Computer Use tools
-          const curPrefsLive = prefsRef.current;
           const curRtLive = rtRef.current;
-          const curToolsActive =
-            !!curRtLive &&
-            (allowRef.current ||
-              curPrefsLive.permission === "auto" ||
-              curPrefsLive.permission === "full");
-
-          const mustConfirm =
-            !direct &&
-            curToolsActive &&
-            needsApproval(
-              curPrefsLive.permission,
-              call,
-              cwdRef.current,
-              sessionAllowed.current,
-              curPrefsLive.guardDangerous,
-            );
-
+          const before = currentPolicy();
+          // /run is a command explicitly entered by the user, never a model decision.
+          const verdict = direct ? "allow" : decideTool(before, call, "main");
           updateLive(call, {
-            status: mustConfirm ? "pending_approval" : "running",
+            status: verdict === "ask" ? "pending_approval" : "running",
           });
-
-          let ok = false;
-          if (curRtLive) {
-            if (direct) {
-              ok = true;
-            } else if (curToolsActive) {
-              if (!mustConfirm) {
-                ok = true;
-              } else {
-                const decision = await new Promise<"once" | "session" | "deny">(
-                  (resolve) => ask({ call, resolve }),
-                );
-                ask(undefined);
-                if (decision === "session") {
-                  sessionAllowed.current.add(callName);
-                  setSessionAllowedList(Array.from(sessionAllowed.current));
-                  ok = true;
-                } else {
-                  ok = decision === "once";
-                }
-              }
-            }
+          let ok = verdict === "allow";
+          if (verdict === "ask") {
+            const decision = await new Promise<"once" | "session" | "deny">(
+              (resolve) => {
+                const cancel = () => resolve("deny");
+                ctrl.signal.addEventListener("abort", cancel, { once: true });
+                ask({ call, resolve: (value) => {
+                  ctrl.signal.removeEventListener("abort", cancel);
+                  resolve(value);
+                } });
+              },
+            );
+            ask(undefined);
+            const after = currentPolicy();
+            ok = decision !== "deny" &&
+              before.sessionAllowed === after.sessionAllowed &&
+              decideTool(after, call, "main") !== "deny";
+            if (ok && decision === "session") after.sessionAllowed.add(callName);
           }
-          ask(undefined);
           ctrl.signal.throwIfAborted();
 
           let resultText = L("用户拒绝了操作", "User denied the action");
@@ -3132,29 +3105,24 @@ function Agent() {
                 <button
                   type="button"
                   className={"wsBtn" + (cwd ? " active" : "")}
-                  title={cwd || t("选择工作目录", "Select workspace folder")}
+                  title={recent || t("选择工作目录", "Select workspace folder")}
+                  disabled={busy}
                   onClick={() =>
                     run(async () => {
                       if (!rt) return settings();
                       const picked =
-                        (
-                          await rt.fs.select({
+                        (await pickPath(rt,{
                             kind: "directory",
                             access: "readwrite",
-                          })
-                        ).path || "";
-                      folder(picked);
+                          })) || "";
                       if (picked) {
-                        localStorage.setItem("agent.cwd", picked);
-                        enable(true);
-                        localStorage.setItem("agent.allow", "on");
                         change({ ...thread, cwd: picked });
                       }
                     })
                   }
                 >
                   <FolderOpen />
-                  <span>{baseName(cwd) || t("工作区", "Workspace")}</span>
+                  <span>{cwd ? baseName(cwd) : recent ? t("重新选择工作区", "Reselect workspace") : t("工作区", "Workspace")}</span>
                 </button>
 
                 <PermissionControl
@@ -3477,10 +3445,8 @@ function Agent() {
               capacity: String(limit),
               native: native ? "on" : "off",
               system: instructions,
-              allow: allow ? "on" : "off",
             }))
               localStorage.setItem("agent." + k, v);
-            savePrefs(prefs);
             config(false);
           }}
           url={url}
@@ -3507,21 +3473,27 @@ function Agent() {
           native={native}
           onNative={via}
           allow={allow}
-          onAllow={enable}
+          toolsBlocked={toolSetting === "off"}
+          onAllow={(on) => {
+            const value = on ? "on" : "off";
+            setToolSetting(value);
+            localStorage.setItem("agent.allow", value);
+          }}
           instructions={instructions}
           onInstructions={instruct}
           prefs={prefs}
           onPrefs={updatePrefs}
-          sessionAllowed={sessionAllowedList}
+          sessionAllowed={Array.from(sessionAllowed)}
           onClearSessionAllowed={() => {
-            sessionAllowed.current.clear();
-            setSessionAllowedList([]);
+            resetApprovals(n => n + 1);
             notice(t("已清空本会话临时放行规则", "Cleared session approvals"));
           }}
           threads={project.data}
           connected={!!rt}
           sandboxMode={sandboxMode}
-          syncStatus={syncStatus}
+          syncStatus={prefs.storageDir && !canSync
+            ? t("同步已暂停，请重新载入目录", "Sync paused. Reconnect the folder.")
+            : syncStatus}
           onMigrateToFolder={() => run(handleMigrateToFolder)}
           onLoadFromFolder={() => run(handleLoadFromFolder)}
           onSyncNow={() => run(handleSyncNow)}

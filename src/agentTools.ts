@@ -1,3 +1,5 @@
+import { relativeTo, workspaceRef } from "./workspace";
+import { searchWorkspace } from "./workspaceSearch";
 import type { Session } from "@websharp/sdk";
 import {
   type DiffInfo,
@@ -10,8 +12,6 @@ import {
   computerUse,
   computerUseTools,
   isComputerUseTool,
-  isDangerousComputerAction,
-  isReadOnlyComputerAction,
   normalizeComputerActions,
   summarizeComputerActions,
   type CuClickMarker,
@@ -216,7 +216,7 @@ export const agentTools = [
         properties: {
           pattern: {
             type: "string",
-            description: "Plain text or regex search query",
+            description: "Literal, case-sensitive text to search for",
           },
           path: {
             type: "string",
@@ -250,21 +250,14 @@ export const readOnlyTools = agentTools.filter((t) =>
 );
 
 export function getActiveTools(
-  opts:
-    | boolean
-    | {
-        includeWorkspace?: boolean;
-        includeComputerUse?: boolean;
-        includeSubagent?: boolean;
-        includeSwarm?: boolean;
-        readOnly?: boolean;
-      },
+  opts: {
+    includeWorkspace: boolean;
+    includeComputerUse?: boolean;
+    includeSubagent?: boolean;
+    includeSwarm?: boolean;
+    readOnly?: boolean;
+  },
 ): readonly Record<string, unknown>[] {
-  if (typeof opts === "boolean") {
-    return opts
-      ? [...agentTools, subagentTool, ...computerUseTools]
-      : [...agentTools, subagentTool];
-  }
   const out: Record<string, unknown>[] = [];
   if (opts.includeWorkspace !== false) {
     out.push(...(opts.readOnly ? readOnlyTools : agentTools));
@@ -277,7 +270,7 @@ export function getActiveTools(
 
 export function normalizePath(p: string): string {
   const parts: string[] = [];
-  const winDrive = /^[a-z]:/i.test(p) ? p.slice(0, 2).toLowerCase() : "";
+  const winDrive = /^[a-z]:/i.test(p) ? p.slice(0, 2).toUpperCase() : "";
   const unc = p.startsWith("\\\\");
   const body = winDrive ? p.slice(2) : unc ? p.slice(2) : p;
   for (const seg of body.split(/[\\/]+/)) {
@@ -310,11 +303,7 @@ export function isInsideWorkspace(
   cwd: string,
 ): boolean {
   if (!cwd) return false;
-  const root = normalizePath(cwd).toLowerCase();
-  const target = resolvePath(inputPath, cwd).toLowerCase();
-  if (target === root) return true;
-  const sep = root.includes("\\") ? "\\" : "/";
-  return target.startsWith(root.endsWith(sep) ? root : root + sep);
+  return relativeTo(normalizePath(cwd), resolvePath(inputPath, cwd)) !== undefined;
 }
 
 export function isDangerousCommand(command: string): boolean {
@@ -323,16 +312,31 @@ export function isDangerousCommand(command: string): boolean {
   );
 }
 
-export function needsApproval(
-  permission: PermissionMode,
+export type ToolPolicy = {
+  enabled: boolean;
+  cwd: string;
+  permission: PermissionMode;
+  sessionAllowed: ReadonlySet<string>;
+  guardDangerous: boolean;
+  computerUse: boolean;
+};
+
+export function decideTool(
+  policy: ToolPolicy,
   call: Tool,
-  cwd: string,
-  sessionAllowed: Set<string>,
-  guardDangerous = true,
-): boolean {
+  actor: "main" | "child" | "reader",
+): "allow" | "ask" | "deny" {
+  if (!policy.enabled) return "deny";
   const name = call.function.name;
-  // Orchestration tools (subagent/swarm) delegate actual file/shell approvals to their steps
-  if (name === "subagent" || name === "swarm") return false;
+  const desktop = isComputerUseTool(name);
+  if (desktop) {
+    if (actor !== "main" || !policy.computerUse) return "deny";
+  } else {
+    const tools = actor === "reader" ? readOnlyTools : agentTools;
+    if (!tools.some(t => t.function.name === name)) return "deny";
+    if (!policy.cwd && (actor !== "main" || name !== "shell")) return "deny";
+  }
+  const { permission, cwd, sessionAllowed, guardDangerous } = policy;
   const args = safeParseArgs(call.function.arguments);
   if (
     guardDangerous &&
@@ -340,33 +344,25 @@ export function needsApproval(
     name === "shell" &&
     isDangerousCommand(String(args.command || ""))
   ) {
-    return true;
+    return "ask";
   }
-  if (
-    guardDangerous &&
-    permission !== "full" &&
-    isComputerUseTool(name) &&
-    isDangerousComputerAction(name, args)
-  ) {
-    return true;
+  if (desktop) {
+    const plan = normalizeComputerActions(args);
+    if (!plan) return "deny";
+    if (guardDangerous && permission !== "full" && plan.dangerous) return "ask";
+    if (permission === "ask" && !sessionAllowed.has(name) && !plan.readOnly) return "ask";
+    return "allow";
   }
-  if (permission === "full") return false;
-  if (sessionAllowed.has(name)) return false;
-  if (isComputerUseTool(name)) {
-    // Observation (screenshot / ui_tree / list_windows / wait) flows smoothly in auto mode;
-    // in ask mode, mutating desktop actions ask once unless session-approved.
-    if (permission === "auto") return false;
-    return !isReadOnlyComputerAction(name, args);
-  }
-  if (permission === "ask") return true;
-  if (name === "shell") return true;
+  if (permission === "full" || sessionAllowed.has(name)) return "allow";
+  if (permission === "ask") return "ask";
+  if (name === "shell") return "ask";
   if (["list", "read", "search", "edit", "write"].includes(name)) {
-    return !isInsideWorkspace(
+    return isInsideWorkspace(
       typeof args.path === "string" ? args.path : ".",
       cwd,
-    );
+    ) ? "allow" : "ask";
   }
-  return true;
+  return "ask";
 }
 
 export function computeLineDiff(
@@ -569,7 +565,8 @@ export async function executeTool(
   signal.throwIfAborted();
 
   if (isComputerUseTool(name)) {
-    const norm = normalizeComputerActions(name, args);
+    const norm = normalizeComputerActions(args);
+    if (!norm) throw Error(L("无效的桌面操作", "Invalid desktop action"));
     const actionSummary = summarizeComputerActions(norm.actions);
     onStream?.(
       L(
@@ -632,8 +629,8 @@ export async function executeTool(
           Number(finalShot?.height) ||
           computerUse.latestSnapshot?.height ||
           576;
-        const tx = a.type === "drag" ? (a.end_x ?? a.endX ?? a.x) : a.x;
-        const ty = a.type === "drag" ? (a.end_y ?? a.endY ?? a.y) : a.y;
+        const tx = a.type === "drag" ? (a.end_x ?? a.x) : a.x;
+        const ty = a.type === "drag" ? (a.end_y ?? a.y) : a.y;
         clickMarker = {
           x: Number(tx),
           y: Number(ty),
@@ -747,7 +744,7 @@ export async function executeTool(
         typeof args.path === "string" ? args.path : ".",
         cwd,
       );
-      const res = await rt.fs.list({ path: target });
+      const res = await rt.fs.list(workspaceRef(rt!, target));
       const content = JSON.stringify(res, null, 2);
       return {
         content,
@@ -764,7 +761,7 @@ export async function executeTool(
     case "read": {
       const target = resolvePath(String(args.path || ""), cwd);
       const raw = await new Response(
-        await rt.fs.read({ path: target }, { length: "131072", signal }),
+        await rt.fs.read(workspaceRef(rt!, target), { length: "131072", signal }),
       ).text();
       const lines = raw.replace(/\r\n/g, "\n").split("\n");
       const start = Math.max(1, Number(args.start_line) || 1);
@@ -801,7 +798,7 @@ export async function executeTool(
       if (overwrite) {
         try {
           before = await new Response(
-            await rt.fs.read({ path: target }, { length: "262144", signal }),
+            await rt.fs.read(workspaceRef(rt!, target), { length: "262144", signal }),
           ).text();
         } catch {
           before = null;
@@ -809,7 +806,7 @@ export async function executeTool(
       }
       const w = (
         await rt.fs.write(
-          { path: target },
+          workspaceRef(rt!, target),
           { mode: overwrite ? "replace" : "create", signal },
         )
       ).getWriter();
@@ -842,7 +839,7 @@ export async function executeTool(
       if (!oldText)
         throw Error(L("old_text 不能为空", "old_text cannot be empty"));
       const before = await new Response(
-        await rt.fs.read({ path: target }, { length: "524288", signal }),
+        await rt.fs.read(workspaceRef(rt!, target), { length: "524288", signal }),
       ).text();
       const usesCrlf = before.includes("\r\n");
       const normBefore = before.replace(/\r\n/g, "\n");
@@ -870,7 +867,7 @@ export async function executeTool(
         : parts[0] + normNew + parts.slice(1).join(normOld);
       const after = usesCrlf ? normAfter.replace(/\n/g, "\r\n") : normAfter;
       const w = (
-        await rt.fs.write({ path: target }, { mode: "replace", signal })
+        await rt.fs.write(workspaceRef(rt!, target), { mode: "replace", signal })
       ).getWriter();
       await w.write(new TextEncoder().encode(after));
       await w.close();
@@ -896,69 +893,25 @@ export async function executeTool(
         typeof args.path === "string" ? args.path : ".",
         cwd,
       );
-      let job;
-      if (isWin) {
-        const escapedPat = pattern.replaceAll("'", "''");
-        const escapedTarget = target.replaceAll("'", "''");
-        const ps = [
-          "$ErrorActionPreference='SilentlyContinue'",
-          `$t='${escapedTarget}'`,
-          `$p='${escapedPat}'`,
-          "if (Test-Path -LiteralPath $t -PathType Leaf) { $files = @(Get-Item -LiteralPath $t) }",
-          "else { $files = Get-ChildItem -LiteralPath $t -Recurse -File | Where-Object { $_.FullName -notmatch '(\\\\|/)(node_modules|\\.git|target|dist|release)(\\\\|/)' -and $_.Length -lt 524288 } }",
-          "$hits = $files | Select-String -Pattern $p -SimpleMatch | Select-Object -First 80",
-          "if (!$hits) { Write-Output 'No matches found' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
-        ].join("; ");
-        job = await rt.process.shell({
-          shell: "powershell",
-          command: ps,
-          cwd: cwd || undefined,
-          lifetime: "session",
-          timeoutMs: 30000,
-        });
-      } else {
-        const shEsc = (v: string) => "'" + v.replace(/'/g, "'\\''") + "'";
-        const cmd = `grep -rnF --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=target --exclude-dir=dist -- ${shEsc(pattern)} ${shEsc(target)} | head -n 80`;
-        job = await rt.process.shell({
-          shell: "bash",
-          command: cmd,
-          cwd: cwd || undefined,
-          lifetime: "session",
-          timeoutMs: 30000,
-        });
-      }
-      const stop = () => void job.stop({ force: true }).catch(() => {});
-      signal.addEventListener("abort", stop, { once: true });
-      if (signal.aborted) stop();
-      try {
-        let out = "";
-        const decoder = new TextDecoder();
-        for await (const e of job.output({ follow: true, signal })) {
-          out = (out + decoder.decode(e.bytes, { stream: true })).slice(-32768);
-          onStream?.(out);
-        }
-        await job.wait({ signal });
-        return {
-          content: out.trim() || L("未找到匹配内容", "No matches found"),
-          meta: {
-            kind: "tool",
-            toolName: "search",
-            args: { pattern, path: target },
-            ok: true,
-            durationMs: performance.now() - started,
-          },
-        };
-      } finally {
-        signal.removeEventListener("abort", stop);
-      }
+      const content = await searchWorkspace(rt, target, pattern, signal, onStream);
+      return {
+        content,
+        meta: {
+          kind: "tool",
+          toolName: "search",
+          args: { pattern, path: target },
+          ok: true,
+          durationMs: performance.now() - started,
+        },
+      };
     }
 
     case "shell": {
       const command = String(args.command || "");
-      const job = await rt.process.shell({
+      const job = await rt.proc.start({
         shell: isWin ? "powershell" : "bash",
         command,
-        cwd: cwd || undefined,
+        cwd: cwd ? workspaceRef(rt, cwd) : undefined,
         lifetime: "session",
         timeoutMs,
       });
@@ -999,11 +952,11 @@ export async function executeTool(
 
 export async function revertDiff(rt: Session, diff: DiffInfo): Promise<void> {
   if (diff.before === null) {
-    await rt.fs.remove({ path: diff.path });
+    await rt.fs.remove(workspaceRef(rt!, diff.path));
     return;
   }
   const w = (
-    await rt.fs.write({ path: diff.path }, { mode: "replace" })
+    await rt.fs.write(workspaceRef(rt!, diff.path), { mode: "replace" })
   ).getWriter();
   await w.write(new TextEncoder().encode(diff.before));
   await w.close();
