@@ -4,7 +4,7 @@ import { pickPath, pickedRef, workspaceRef } from "../src/workspace.ts";
 
 test("the most specific live picker result authorizes a document only in its session", async () => {
   const makeSession = () => ({
-    initial: { sandboxMode: "sandbox" },
+    initial: { localAccess: "sandbox" },
     fs: {
       child: (ref, path) => ({ ...ref, path }),
       select: async () => ({

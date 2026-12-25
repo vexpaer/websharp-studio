@@ -25,7 +25,7 @@
  *   bootstrapper with fast adaptive settle, region crop, hotkeys, clipboard, and
  *   optional lightweight overlay / Esc listener.
  *
- * Strictly gated behind `sandboxMode === "unsandboxed"`.
+ * Strictly gated behind `localAccess === "global"`.
  */
 import type { Proc, Session } from "@websharp/sdk";
 import { L, getLang } from "./i18n";
@@ -2704,14 +2704,14 @@ export class ComputerUseManager {
 
   async ensureStarted(
     rt: Session,
-    sandboxMode: string,
+    localAccess: string,
     platform: string,
   ): Promise<void> {
-    if (sandboxMode !== "unsandboxed") {
+    if (localAccess !== "global") {
       throw Error(
         L(
-          "原生桌面接管需要宿主机桌面权限。请先打开 Web# 扩展管理中心（Dashboard），将本页的执行隔离手动切换为「无沙箱（完全信任）」。",
-          'Native Computer Use requires host desktop access. Open the Web# Extension Dashboard and manually switch this page\'s isolation mode to "Unsandboxed".',
+          "原生桌面接管需要全局访问权限（关闭沙箱）。请点击申请「全局访问」，或在 Web# 扩展中将本地访问权限切换为「全局访问 ⚠️」。",
+          'Native Computer Use requires Global access (sandbox disabled). Request Global access or switch Local access to "Global access ⚠️" in the Web# extension.',
         ),
       );
     }
@@ -2884,7 +2884,7 @@ export class ComputerUseManager {
   /** Show or update the full-screen blue-violet breathing glow border + status pill. */
   async setOverlay(
     rt: Session,
-    sandboxMode: string,
+    localAccess: string,
     platform: string,
     active: boolean,
     actionTag = "",
@@ -2900,10 +2900,10 @@ export class ComputerUseManager {
     const escHint = isZh ? "按 Esc 取消" : "Press Esc to stop";
     try {
       if (active) {
-        await this.ensureStarted(rt, sandboxMode, platform);
+        await this.ensureStarted(rt, localAccess, platform);
         await this.invoke(
           rt,
-          sandboxMode,
+          localAccess,
           platform,
           this.overlayShown ? "overlay_status" : "overlay_show",
           { main_text: mainText, esc_hint: escHint, action_tag: actionTag },
@@ -2914,7 +2914,7 @@ export class ComputerUseManager {
       } else if (this.isRunning) {
         await this.invoke(
           rt,
-          sandboxMode,
+          localAccess,
           platform,
           "overlay_hide",
           {},
@@ -2930,14 +2930,14 @@ export class ComputerUseManager {
 
   async invoke(
     rt: Session,
-    sandboxMode: string,
+    localAccess: string,
     platform: string,
     op: string,
     payload: Record<string, unknown> = {},
     signal?: AbortSignal,
     timeoutMs = 20000,
   ): Promise<any> {
-    await this.ensureStarted(rt, sandboxMode, platform);
+    await this.ensureStarted(rt, localAccess, platform);
     if (!this.writer)
       throw Error(
         L("桌面接管通道未就绪", "Computer Use channel not ready"),
@@ -2989,13 +2989,13 @@ export class ComputerUseManager {
   /** Convenience helper: capture one fresh screenshot and update live monitor state. */
   async captureNow(
     rt: Session,
-    sandboxMode: string,
+    localAccess: string,
     platform: string,
     opts?: { maxWidth?: number; quality?: number; signal?: AbortSignal },
   ): Promise<CuSnapshotMeta> {
     const res = await this.invoke(
       rt,
-      sandboxMode,
+      localAccess,
       platform,
       "screenshot",
       { max_width: opts?.maxWidth ?? 1024, quality: opts?.quality ?? 70 },

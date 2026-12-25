@@ -411,8 +411,8 @@ function StudioPortal() {
             <span className="ntHideSm">
               {runtimeOnline
                 ? t(
-                    `Web# 就绪 · ${runtimeProbe?.sandboxMode === "unsandboxed" ? "无沙箱" : "沙箱"}`,
-                    `Web# Ready · ${runtimeProbe?.sandboxMode === "unsandboxed" ? "Unsandboxed" : "Sandbox"}`,
+                    `Web# 就绪 · ${runtimeProbe?.localAccess === "global" ? "全局" : runtimeProbe?.localAccess === "none" ? "禁止访问" : "沙箱"}`,
+                    `Web# Ready · ${runtimeProbe?.localAccess === "global" ? "Global" : runtimeProbe?.localAccess === "none" ? "No access" : "Sandbox"}`,
                   )
                 : t("浏览器模式", "Browser Mode")}
             </span>

@@ -84,7 +84,7 @@ function nowLabel() {
 }
 
 function PermissionQuest() {
-  const { rt, mode, sandboxMode, platform, notice, settings } = useApp();
+  const { rt, mode, localAccess, platform, notice, settings } = useApp();
   const { t } = useLang();
 
   const [theme, setTheme] = useState<"dark" | "light">(() => {
@@ -172,7 +172,7 @@ function PermissionQuest() {
           op: "session.info",
           kind: "ok",
           code: "CONNECTED",
-          summary: `${info.mode} · ${info.sandboxMode ?? "sandbox"} · ${info.platform ?? "unknown"} (${info.capabilities.length} caps)`,
+          summary: `${info.mode} · ${info.localAccess ?? "sandbox"} · ${info.platform ?? "unknown"} (${info.capabilities.length} caps)`,
         });
       })
       .catch(() => {});
@@ -514,8 +514,8 @@ function PermissionQuest() {
         ms,
         summary: res.available
           ? t(
-              `零弹窗探测成功：${res.sandboxMode ?? "sandbox"} · ${res.capabilities?.length ?? 0} 项能力`,
-              `Side-effect-free probe succeeded: ${res.sandboxMode ?? "sandbox"} · ${res.capabilities?.length ?? 0} capabilities`,
+              `零弹窗探测成功：${res.localAccess ?? "sandbox"} · ${res.capabilities?.length ?? 0} 项能力`,
+              `Side-effect-free probe succeeded: ${res.localAccess ?? "sandbox"} · ${res.capabilities?.length ?? 0} capabilities`,
             )
           : t(
               "未检测到本地扩展/宿主，当前运行在纯浏览器降级模式",
@@ -741,20 +741,20 @@ function PermissionQuest() {
       const ms = Math.round(performance.now() - t0);
       setStageOutput(
         t(
-          `当前站点被你在管理中心手动设为了「无沙箱模式（unsandboxed）」且放行了读取，因此读到了前 120 字节：\n${text.slice(0, 120)}`,
-          `Because you manually switched this site to Unsandboxed mode in the Dashboard and approved access, read first 120 bytes:\n${text.slice(0, 120)}`,
+          `当前站点已处于「全局访问（global）」模式，因此读到了前 120 字节：\n${text.slice(0, 120)}`,
+          `Because Global access is active for this site, read first 120 bytes:\n${text.slice(0, 120)}`,
         ),
       );
       addLog({
         op: `fs.read(root:'host')`,
         kind: "ok",
-        code: "UNSANDBOXED_ALLOWED",
+        code: "GLOBAL_ALLOWED",
         ms,
-        summary: t("当前处于手动无沙箱模式", "Manual unsandboxed mode active"),
+        summary: t("当前处于全局访问模式", "Global access active"),
       });
       markStage(
         3,
-        t("关卡 3：已验证双模式安全边界！", "Stage 3: Dual-mode security boundary verified!"),
+        t("关卡 3：已验证三档本地访问安全边界！", "Stage 3: 3-tier local access boundary verified!"),
       );
     } catch (e) {
       const code = e instanceof WebSharpError ? e.code : "DENIED";
@@ -762,8 +762,8 @@ function PermissionQuest() {
       const isSandbox = code === "SANDBOX_RESTRICTED" || code === "DENIED";
       setStageOutput(
         t(
-          `OS 内核沙箱护盾生效！\n目标路径: ${hostTarget}\n拦截码: ${code}\n说明: ${e instanceof Error ? e.message : String(e)}\n\n网页永远无法通过代码关闭沙箱，只能由用户在 Web# 扩展管理中心手动二次确认切换。`,
-          `OS Kernel Sandbox Shield held!\nTarget: ${hostTarget}\nCode: ${code}\nDetail: ${e instanceof Error ? e.message : String(e)}\n\nWebpages can NEVER disable sandbox mode programmatically; only the user can toggle it in the Dashboard.`,
+          `OS 内核沙箱护盾生效！\n目标路径: ${hostTarget}\n拦截码: ${code}\n说明: ${e instanceof Error ? e.message : String(e)}\n\n默认沙箱会硬拦截任意宿主机路径；只有用户批准「全局访问 ⚠️」敏感权限或在扩展中手动切换后才可访问。`,
+          `OS Kernel Sandbox Shield held!\nTarget: ${hostTarget}\nCode: ${code}\nDetail: ${e instanceof Error ? e.message : String(e)}\n\nThe default sandbox hard-blocks host paths unless the user explicitly approves Global access ⚠️.`,
         ),
       );
       addLog({
@@ -1044,8 +1044,8 @@ function PermissionQuest() {
       id: 2,
       title: t("2. 私有目录 vs 最小选区授权", "2. App Root vs Minimal Picker Scope"),
       sub: t(
-        "对比 root:'app' 静默隔离存储、fs.select 最小范围选区与目录穿越拦截",
-        "Compare silent root:'app', user-gesture fs.select, and '..' traversal blocking",
+        "对比 root:'app' 工作目录授权、fs.select 目录选择即授权与目录穿越拦截",
+        "Compare root:'app' workspace storage, implicit fs.select, and '..' traversal blocking",
       ),
       tags: ["root:app", "fs.select", "fs.child"],
     },
@@ -1056,7 +1056,7 @@ function PermissionQuest() {
         "尝试探测宿主机绝对路径，亲眼见证 AppContainer / Landlock 拦截",
         "Probe a host absolute path and watch AppContainer / Landlock reject it",
       ),
-      tags: ["sandboxMode", "root:host"],
+      tags: ["localAccess", "root:host"],
     },
     {
       id: 4,
@@ -1087,16 +1087,20 @@ function PermissionQuest() {
           className={
             "qTopChip" +
             (rt
-              ? sandboxMode === "unsandboxed"
+              ? localAccess === "global"
                 ? " warn"
-                : " live"
+                : localAccess === "none"
+                  ? " warn"
+                  : " live"
               : "")
           }
         >
           {rt
-            ? sandboxMode === "unsandboxed"
-              ? t("无沙箱模式", "Unsandboxed")
-              : t("OS 沙箱保护中", "OS Sandbox Active")
+            ? localAccess === "global"
+              ? t("全局访问 ⚠️", "Global Access ⚠️")
+              : localAccess === "none"
+                ? t("禁止访问", "No Access")
+                : t("OS 沙箱保护中", "OS Sandbox Active")
             : t("纯浏览器模式", "Pure Browser Mode")}
         </span>
         <Icon
@@ -1268,9 +1272,9 @@ function PermissionQuest() {
                     <strong>{mode || probeData?.mode || "browser"}</strong>
                   </div>
                   <div className="qInfoTile">
-                    <span>{t("隔离级别", "Sandbox")}</span>
+                    <span>{t("本地访问", "Local access")}</span>
                     <strong>
-                      {sandboxMode || probeData?.sandboxMode || "sandbox"}
+                      {localAccess || probeData?.localAccess || "sandbox"}
                     </strong>
                   </div>
                 </div>

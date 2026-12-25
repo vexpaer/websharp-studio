@@ -44,6 +44,6 @@ export function workspaceRef(rt: Session, path: string): PathRef {
       chosen = { ref, length: base.length, child };
   }
   if (chosen) return rt.fs.child(chosen.ref, chosen.child);
-  if (rt.initial.sandboxMode === "unsandboxed") return { root: "host", path };
+  if (rt.initial.localAccess === "global") return { root: "host", path };
   throw new Error("请重新选择文件或文件夹 / Select the file or folder again");
 }

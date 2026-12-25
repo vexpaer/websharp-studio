@@ -81,8 +81,8 @@ importers:
         specifier: 2.27.1
         version: 2.27.1
       '@websharp/sdk':
-        specifier: file:vendor/websharp-sdk-0.1.3-e40477238e.tgz
-        version: file:vendor/websharp-sdk-0.1.3-e40477238e.tgz
+        specifier: file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz
+        version: file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
@@ -729,9 +729,9 @@ packages:
   '@types/wicg-file-system-access@2020.9.8':
     resolution: {integrity: sha512-ggMz8nOygG7d/stpH40WVaNvBwuyYLnrg5Mbyf6bmsj/8+gb6Ei4ZZ9/4PNpcPNTT8th9Q8sM8wYmWGjMWLX/A==}
 
-  '@websharp/sdk@file:vendor/websharp-sdk-0.1.3-e40477238e.tgz':
-    resolution: {integrity: sha512-ql7Un/5OSumq4lVA8/8YsaFJVSMZwgK/15xOALMr90kiwJ69U5iXR/KI0HybEkpXVuja389+emeEsSJglo0q3Q==, tarball: file:vendor/websharp-sdk-0.1.3-e40477238e.tgz}
-    version: 0.1.3
+  '@websharp/sdk@file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz':
+    resolution: {integrity: sha512-HM6hqYQN10/ucuvXKcvmOBlhDjw/ygZ+SgjeahQPQd5ualXENfoRtdCfsgUlhYIqdyD3esvyhq27HfRYzjYNcg==, tarball: file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz}
+    version: 0.1.5
 
   '@xmldom/xmldom@0.8.15':
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
@@ -1661,7 +1661,7 @@ snapshots:
 
   '@types/wicg-file-system-access@2020.9.8': {}
 
-  '@websharp/sdk@file:vendor/websharp-sdk-0.1.3-e40477238e.tgz': {}
+  '@websharp/sdk@file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz': {}
 
   '@xmldom/xmldom@0.8.15': {}
 

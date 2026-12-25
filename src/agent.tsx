@@ -495,7 +495,7 @@ function groupThreadsByTime(threads: Thread[]) {
 
 function Agent() {
   const project = useProject("studio.agent.1", initial),
-    { rt, mode, sandboxMode, platform, run, notice, settings } = useApp(),
+    { rt, mode, localAccess, requestGlobal, platform, run, notice, settings } = useApp(),
     { lang, t } = useLang();
 
   const [defaults, setPrefsState] = useState<AgentPrefs>(loadPrefs);
@@ -559,7 +559,7 @@ function Agent() {
   const scope = useMemo(() => ({}), [rt, thread.id, selection, toolSetting]);
   const [fullFor, setFullFor] = useState<object>();
   const [desktopFor, setDesktopFor] = useState<object>();
-  const cuMode = desktopFor === scope && sandboxMode === "unsandboxed";
+  const cuMode = desktopFor === scope && localAccess === "global";
   const allow = toolSetting === null ? Boolean(cwd || cuMode) : toolSetting === "on";
   const prefs = useMemo<AgentPrefs>(() => ({
     ...defaults,
@@ -621,8 +621,8 @@ function Agent() {
   gptAuthRef.current = gptAuth;
   const rtRef = useRef(rt);
   rtRef.current = rt;
-  const sandboxModeRef = useRef(sandboxMode);
-  sandboxModeRef.current = sandboxMode;
+  const localAccessRef = useRef(localAccess);
+  localAccessRef.current = localAccess;
   const platformRef = useRef(platform);
   platformRef.current = platform;
   const swarmStateRef = useRef(swarmState);
@@ -1415,23 +1415,39 @@ function Agent() {
     notice(t("已退出 Computer Use 模式", "Exited Computer Use mode"));
   }
 
+  async function handleRequestGlobal() {
+    if (!rt) {
+      settings();
+      return;
+    }
+    const ok = await requestGlobal();
+    if (ok) {
+      notice(
+        t(
+          "已开启全局访问模式：现可启用桌面接管与宿主机文件访问",
+          "Global access enabled: desktop control and host file access are now available",
+        ),
+      );
+    }
+  }
+
   async function handleCaptureDesktopNow() {
     if (!rt) {
       settings();
       return;
     }
-    if (sandboxMode !== "unsandboxed") {
+    if (localAccess !== "global") {
       fail(
         t(
-          "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
-          'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
+          "桌面控制需要全局访问权限（关闭沙箱）。请先申请全局访问，并仅在可信站点或离线应用中使用。",
+          "Desktop control requires Global access (sandbox disabled). Request Global access first on a trusted origin or offline app.",
         ),
       );
       return;
     }
     setCuChecking(true);
     try {
-      const snap = await computerUse.captureNow(rt, sandboxMode, platform);
+      const snap = await computerUse.captureNow(rt, localAccess, platform);
       notice(
         t(
           `桌面画面已捕获 ${snap.width}×${snap.height}${snap.activeWindow ? " · " + snap.activeWindow : ""}`,
@@ -1452,11 +1468,11 @@ function Agent() {
       settings();
       return;
     }
-    if (sandboxMode !== "unsandboxed") {
+    if (localAccess !== "global") {
       fail(
         t(
-          "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
-          'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
+          "桌面控制需要全局访问权限（关闭沙箱）。请先申请全局访问，并仅在可信站点或离线应用中使用。",
+          "Desktop control requires Global access (sandbox disabled). Request Global access first on a trusted origin or offline app.",
         ),
       );
       return;
@@ -1545,7 +1561,7 @@ function Agent() {
       cwd: cwdRef.current,
       policy: currentPolicy,
       commandTimeoutMs: curPrefs.commandTimeoutSec * 1000,
-      sandboxMode: sandboxModeRef.current,
+      localAccess: localAccessRef.current,
       platform: platformRef.current,
       instructions: instructionsRef.current,
       defaultModel: curModel,
@@ -1712,11 +1728,11 @@ function Agent() {
           settings();
           return;
         }
-        if (sandboxMode !== "unsandboxed") {
+        if (localAccess !== "global") {
           return fail(
             t(
-              "桌面控制需要无沙箱环境。请仅在独立且完全信任的站点或离线应用中使用。",
-              'Desktop control requires an unsandboxed environment. Only use it on a separate, trusted site or offline app.',
+              "桌面控制需要全局访问权限（关闭沙箱）。请先申请全局访问，并仅在可信站点或离线应用中使用。",
+              "Desktop control requires Global access (sandbox disabled). Request Global access first on a trusted origin or offline app.",
             ),
           );
         }
@@ -1895,7 +1911,7 @@ function Agent() {
           overlayTurnActive = true;
           void computerUse.setOverlay(
             curRt,
-            sandboxModeRef.current,
+            localAccessRef.current,
             platformRef.current,
             true,
             L("思考下一步…", "Planning next action…"),
@@ -2252,7 +2268,7 @@ function Agent() {
                 direct,
                 prefsRef.current.commandTimeoutSec * 1000,
                 {
-                  sandboxMode: sandboxModeRef.current,
+                  localAccess: localAccessRef.current,
                   platform: platformRef.current,
                 },
               );
@@ -2332,7 +2348,7 @@ function Agent() {
       if (overlayTurnActive && rtRef.current) {
         void computerUse.setOverlay(
           rtRef.current,
-          sandboxModeRef.current,
+          localAccessRef.current,
           platformRef.current,
           false,
         );
@@ -3317,7 +3333,7 @@ function Agent() {
                       if (rtRef.current) {
                         void computerUse.setOverlay(
                           rtRef.current,
-                          sandboxModeRef.current,
+                          localAccessRef.current,
                           platformRef.current,
                           false,
                         );
@@ -3422,7 +3438,8 @@ function Agent() {
           cuRunning={cuRunning}
           cuSnapshot={cuSnapshot}
           cuChecking={cuChecking}
-          sandboxMode={sandboxMode}
+          localAccess={localAccess}
+          onRequestGlobal={() => run(handleRequestGlobal)}
           onToggleCuMode={() => run(handleToggleCuMode)}
           onTestScreenshot={() => run(handleTestScreenshot)}
           onStopComputerUse={() => run(handleStopComputerUse)}
@@ -3490,7 +3507,8 @@ function Agent() {
           }}
           threads={project.data}
           connected={!!rt}
-          sandboxMode={sandboxMode}
+          localAccess={localAccess}
+          onRequestGlobal={() => run(handleRequestGlobal)}
           syncStatus={prefs.storageDir && !canSync
             ? t("同步已暂停，请重新载入目录", "Sync paused. Reconnect the folder.")
             : syncStatus}

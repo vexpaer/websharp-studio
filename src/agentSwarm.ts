@@ -37,7 +37,7 @@ export interface ChildEnv {
   cwd: string;
   policy: () => ToolPolicy;
   commandTimeoutMs: number;
-  sandboxMode: string;
+  localAccess: string;
   platform: string;
   instructions: string;
   defaultModel: string;
@@ -153,7 +153,7 @@ export async function runChildAgentLoop(params: {
             (chunk) => updateStep({ output: chunk }),
             false,
             env.commandTimeoutMs,
-            { sandboxMode: env.sandboxMode, platform: env.platform },
+            { localAccess: env.localAccess, platform: env.platform },
           );
           resultText = res.content;
           meta = res.meta;

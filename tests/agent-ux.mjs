@@ -32,7 +32,7 @@ try {
       window.calls.push(op);
       const result = {
         "session.open": crypto.randomUUID(),
-        "session.info": { mode: "basic", sandboxMode: "sandbox", platform: "windows", capabilities: ["fs.select","fs.list"] },
+        "session.info": { mode: "basic", localAccess: "sandbox", platform: "windows", capabilities: ["fs.select","fs.list"] },
         "fs.select": { displayPath: "C:\\Notes", ref: {root:"selection:notes",path:""} },
         "fs.list": { items: [] },
       }[op];
@@ -487,7 +487,7 @@ try {
   // Verify Computer Use section in Permissions tab
   await page.locator(".settingsNav button", { hasText: "权限与安全" }).click();
   await page.getByText("桌面接管与视觉自动化").waitFor();
-  await page.getByText("OS 沙箱（需切换无沙箱）").waitFor();
+  await page.getByText("沙箱访问（需全局权限）").waitFor();
 
   await page.locator(".settingsNav button", { hasText: "存储与迁移" }).click();
   await page.getByText("选择本机目录并迁移…").waitFor();

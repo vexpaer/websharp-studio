@@ -123,7 +123,8 @@ export function RightInspectorSidebar({
   cuRunning,
   cuSnapshot,
   cuChecking,
-  sandboxMode,
+  localAccess,
+  onRequestGlobal,
   onToggleCuMode,
   onTestScreenshot,
   onStopComputerUse,
@@ -157,7 +158,8 @@ export function RightInspectorSidebar({
   cuRunning: boolean;
   cuSnapshot: CuSnapshotMeta | null;
   cuChecking?: boolean;
-  sandboxMode: string;
+  localAccess: string;
+  onRequestGlobal?: () => void;
   onToggleCuMode: () => void;
   onTestScreenshot: () => void;
   onStopComputerUse: () => void;
@@ -1000,27 +1002,39 @@ export function RightInspectorSidebar({
               <span
                 className={
                   "sandboxBadge" +
-                  (sandboxMode === "unsandboxed"
+                  (localAccess === "global"
                     ? cuMode || cuRunning
                       ? " ok"
                       : ""
                     : " warn")
                 }
               >
-                {sandboxMode === "unsandboxed"
+                {localAccess === "global"
                   ? cuRunning
                     ? t("运行中", "Active")
                     : cuMode
                       ? t("已开启", "Enabled")
                       : t("已就绪", "Ready")
-                  : t("沙箱受限", "Sandboxed")}
+                  : localAccess === "none"
+                    ? t("禁止访问", "No access")
+                    : t("沙箱受限", "Sandboxed")}
               </span>
             </div>
             <div className="line wrapRow">
+              {localAccess !== "global" && rt && onRequestGlobal && (
+                <button
+                  type="button"
+                  className="ghostBtn"
+                  onClick={onRequestGlobal}
+                >
+                  <Power />
+                  {t("申请全局访问 ⚠️", "Request Global ⚠️")}
+                </button>
+              )}
               <button
                 type="button"
                 className={cuMode ? "ghostBtn cuToggleOn" : "ghostBtn"}
-                disabled={!rt || sandboxMode !== "unsandboxed"}
+                disabled={!rt || localAccess !== "global"}
                 onClick={onToggleCuMode}
               >
                 <Power />
@@ -1031,7 +1045,7 @@ export function RightInspectorSidebar({
               <button
                 type="button"
                 className="ghostBtn"
-                disabled={!rt || sandboxMode !== "unsandboxed" || cuChecking}
+                disabled={!rt || localAccess !== "global" || cuChecking}
                 onClick={onTestScreenshot}
               >
                 <Camera />

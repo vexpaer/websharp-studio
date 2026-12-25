@@ -8,7 +8,7 @@ import {
   type ComponentType,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { autoConnect, connect, type Session } from "@websharp/sdk";
+import { autoConnect, connect, type LocalAccess, type Session } from "@websharp/sdk";
 import { get, set } from "idb-keyval";
 import {
   Sparkles,
@@ -236,7 +236,8 @@ export function Menu({
 type Runtime = {
   rt?: Session;
   mode: string;
-  sandboxMode: "sandbox" | "unsandboxed" | "";
+  localAccess: LocalAccess | "";
+  requestGlobal: () => Promise<boolean>;
   platform: string;
   notice: (text: string) => void;
   run: (f: () => Promise<unknown>) => void;
@@ -251,9 +252,7 @@ export function mount(app: App, View: ComponentType) {
     const { lang, t } = useLang();
     const [rt, session] = useState<Session>(),
       [mode, access] = useState(""),
-      [sandboxMode, setSandboxMode] = useState<"sandbox" | "unsandboxed" | "">(
-        "",
-      ),
+      [localAccess, setLocalAccess] = useState<LocalAccess | "">(""),
       [platform, setPlatform] = useState(""),
       [text, notice] = useState(""),
       [modal, settings] = useState(false),
@@ -268,7 +267,7 @@ export function mount(app: App, View: ComponentType) {
         autoConnect((s, level) => {
           session(s);
           access(level);
-          setSandboxMode(s?.initial.sandboxMode ?? "");
+          setLocalAccess(s?.initial.localAccess ?? "");
           setPlatform(s?.initial.platform ?? "");
         }),
       [],
@@ -284,19 +283,32 @@ export function mount(app: App, View: ComponentType) {
         if (e?.code === "CANCELLED") return;
         if (["SESSION_EXPIRED", "NOT_CONNECTED", "REVOKED"].includes(e?.code)) {
           session(undefined);
-          setSandboxMode("");
+          setLocalAccess("");
           setPlatform("");
         }
         notice(errorText(e));
       });
     };
+    const requestGlobal = async (): Promise<boolean> => {
+      if (!rt) return false;
+      const res = await rt.access.requestGlobal();
+      setLocalAccess(res.localAccess);
+      return res.localAccess === "global";
+    };
+    const accessLabel =
+      localAccess === "global"
+        ? t("全局访问 ⚠️", "Global ⚠️")
+        : localAccess === "none"
+          ? t("禁止访问", "No access")
+          : t("沙箱访问", "Sandboxed");
     return (
       <Context.Provider
         value={{
           app,
           rt,
           mode,
-          sandboxMode,
+          localAccess,
+          requestGlobal,
           platform,
           notice,
           run,
@@ -317,8 +329,8 @@ export function mount(app: App, View: ComponentType) {
             <p>
               {rt
                 ? t(
-                    `已连接 · ${mode} · ${sandboxMode === "unsandboxed" ? "无沙箱" : "OS 沙箱"}${platform ? " · " + platform : ""}`,
-                    `Connected · ${mode} · ${sandboxMode === "unsandboxed" ? "Unsandboxed" : "OS Sandbox"}${platform ? " · " + platform : ""}`,
+                    `已连接 · ${mode} · ${accessLabel}${platform ? " · " + platform : ""}`,
+                    `Connected · ${mode} · ${accessLabel}${platform ? " · " + platform : ""}`,
                   )
                 : location.protocol === "file:"
                   ? t(
@@ -345,13 +357,13 @@ export function mount(app: App, View: ComponentType) {
                     if (rt) {
                       await rt.disconnect();
                       session(undefined);
-                      setSandboxMode("");
+                      setLocalAccess("");
                       setPlatform("");
                     } else {
                       const s = await connect();
                       const info = s.initial;
                       access(info.mode);
-                      setSandboxMode(info.sandboxMode ?? "sandbox");
+                      setLocalAccess(info.localAccess ?? "sandbox");
                       setPlatform(info.platform ?? "");
                       session(s);
                     }

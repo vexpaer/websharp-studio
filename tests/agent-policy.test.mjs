@@ -174,7 +174,7 @@ test("search uses only the selected reference, follows pages and supports cancel
   const ref = { root: "selection:f", path: "" };
   const entry = (name, kind = "file") => ({ name, kind, size: "12" });
   const rt = {
-    initial: { sandboxMode: "sandbox" },
+    initial: { localAccess: "sandbox" },
     fs: {
       select: async () => ({ ref, displayPath: cwd }),
       child: (p, name) => ({

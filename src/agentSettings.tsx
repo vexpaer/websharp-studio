@@ -76,7 +76,8 @@ export function AgentSettingsDialog({
   onClearSessionAllowed,
   threads,
   connected,
-  sandboxMode,
+  localAccess,
+  onRequestGlobal,
   syncStatus,
   onMigrateToFolder,
   onLoadFromFolder,
@@ -134,7 +135,8 @@ export function AgentSettingsDialog({
   onClearSessionAllowed: () => void;
   threads: Thread[];
   connected: boolean;
-  sandboxMode: string;
+  localAccess: string;
+  onRequestGlobal?: () => void;
   syncStatus: string;
   onMigrateToFolder: () => void;
   onLoadFromFolder: () => void;
@@ -167,7 +169,7 @@ export function AgentSettingsDialog({
   const totalMessages = threads.reduce((n, th) => n + th.messages.length, 0);
   const storageSize = formatBytes(estimateStorageBytes(threads));
   const canUseDisk = connected;
-  const isUnsandboxed = sandboxMode === "unsandboxed";
+  const isGlobal = localAccess === "global";
 
   const navItems: { key: SettingsTab; label: string; Icon: typeof Cpu }[] = [
     { key: "模型", label: t("模型与连接", "Models & Connection"), Icon: Cpu },
@@ -638,12 +640,14 @@ export function AgentSettingsDialog({
                   </span>
                   <span
                     className={
-                      "sandboxBadge" + (isUnsandboxed ? " ok" : " warn")
+                      "sandboxBadge" + (isGlobal ? " ok" : " warn")
                     }
                   >
-                    {isUnsandboxed
-                      ? t("无沙箱（已就绪）", "Unsandboxed (Ready)")
-                      : t("OS 沙箱（需切换无沙箱）", "OS Sandbox (Switch to Unsandboxed)")}
+                    {isGlobal
+                      ? t("全局访问（已就绪）", "Global access (Ready)")
+                      : localAccess === "none"
+                        ? t("禁止访问", "No access")
+                        : t("沙箱访问（需全局权限）", "Sandboxed (Needs Global)")}
                   </span>
                   {cuRunning && (
                     <span className="sandboxBadge ok">
@@ -654,7 +658,7 @@ export function AgentSettingsDialog({
                 <label className="line toggleRow">
                   <input
                     type="checkbox"
-                    disabled={!isUnsandboxed || toolsBlocked}
+                    disabled={!isGlobal || toolsBlocked}
                     checked={prefs.computerUseEnabled}
                     onChange={(e) =>
                       onPrefs({ computerUseEnabled: e.target.checked })
@@ -667,21 +671,31 @@ export function AgentSettingsDialog({
                     )}
                   </span>
                 </label>
-                {!isUnsandboxed && (
+                {!isGlobal && (
                   <small className="warnNote">
                     <AlertTriangle className="actIcon warn" />{" "}
                     {t(
-                      "沙箱内无法控制桌面。关闭沙箱会影响同一来源的所有网页。请仅在独立、可信的来源或离线应用中使用。",
-                      'Desktop control is unavailable in the sandbox. Disabling isolation affects the entire origin. Use a dedicated, trusted origin or offline app.',
+                      "沙箱内无法控制桌面。全局访问属于敏感权限，批准后允许访问任意文件并控制桌面，请仅在可信站点或离线应用中使用。",
+                      "Desktop control is unavailable inside the sandbox. Global access is a sensitive permission; only approve it on a trusted origin or offline app.",
                     )}
                   </small>
                 )}
                 {connected && (
                   <div className="line wrapRow">
+                    {!isGlobal && onRequestGlobal && (
+                      <button
+                        type="button"
+                        className="ghostBtn"
+                        onClick={onRequestGlobal}
+                      >
+                        <Shield />
+                        {t("申请全局访问 ⚠️", "Request Global Access ⚠️")}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ghostBtn"
-                      disabled={!isUnsandboxed || cuChecking}
+                      disabled={!isGlobal || cuChecking}
                       onClick={onTestScreenshot}
                     >
                       <Camera />

@@ -59,7 +59,7 @@ try {
       if (source !== window || data?.bridge !== "websharp.request" || data.op !== "session.probe") return;
       setTimeout(() => window.postMessage({
         bridge: "websharp.response", id: data.id, ok: true,
-        result: { available: true, sandboxMode: "sandbox" },
+        result: { available: true, localAccess: "sandbox" },
       }, "/"), 1100);
     });
   });

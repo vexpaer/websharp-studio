@@ -546,13 +546,13 @@ export async function executeTool(
   onStream?: (text: string) => void,
   direct = false,
   timeoutMs = 120000,
-  envOpts?: { sandboxMode?: string; platform?: string },
+  envOpts?: { localAccess?: string; platform?: string },
 ): Promise<{ content: string; meta: ToolMeta }> {
   const started = performance.now();
   const args = safeParseArgs(call.function.arguments);
   const name = call.function.name;
   const platform = envOpts?.platform || "";
-  const sandboxMode = envOpts?.sandboxMode || "sandbox";
+  const localAccess = envOpts?.localAccess || "sandbox";
   const isWin =
     platform === "windows" ||
     (!platform &&
@@ -576,7 +576,7 @@ export async function executeTool(
     );
     const res = await computerUse.invoke(
       rt,
-      sandboxMode,
+      localAccess,
       platform,
       "batch",
       {
