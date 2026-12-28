@@ -108,6 +108,11 @@ try {
         );
       }
       assert.ok(state.data);
+      assert.equal(
+        await ctx.pages().at(-1).locator("[data-studio=bar]").count(),
+        0,
+        app + " left idle controls",
+      );
       await ctx.pages().at(-1).close();
     }
     assert.deepEqual(errors, []);

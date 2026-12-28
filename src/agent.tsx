@@ -1,4 +1,5 @@
-import {action,client,closePeers,str,useStudio} from "./studioBridge";
+import { useStudioTabs } from "./studioTabs";
+import { action, client, closePeers, str, useStudio, studioTurn } from "./studioBridge";
 import {isStudio,catalog} from "./studioTools";
 import { pickedRef, pickPath, workspaceRef } from "./workspace";
 import { request } from "./model";
@@ -499,6 +500,7 @@ function groupThreadsByTime(threads: Thread[]) {
 }
 
 function Agent() {
+  const workTabs = useStudioTabs();
   const project = useProject("studio.agent.1", initial),
     { rt, mode, localAccess, requestGlobal, platform, run, notice, settings } = useApp(),
     { lang, t } = useLang();
@@ -797,8 +799,10 @@ function Agent() {
   useEffect(() => {
     if (studioEnabled) window.studioClient = client;
     window.addEventListener("studio-revoke", closePeers);
+    window.addEventListener("pagehide", closePeers);
     return () => {
       window.removeEventListener("studio-revoke", closePeers);
+      window.removeEventListener("pagehide", closePeers);
       delete window.studioClient;
       closePeers();
     };
@@ -823,6 +827,10 @@ function Agent() {
     return current.scope === scope
       ? current.policy
       : { ...current.policy, enabled: false, computerUse: false, studio:false };
+  }
+  function canAutoConnect() {
+    const policy = currentPolicy();
+    return policy.studio && policy.permission === "full";
   }
 
   const activeTools = useMemo(
@@ -1652,14 +1660,17 @@ function Agent() {
         return;
       }
       if (!overridePrompt) input("");
+      const launch = studioTurn(new AbortController().signal, canAutoConnect, workTabs.open);
       try {
-        const result = (await client(
+        const result = (await launch.call(
           what === "attach" ? "studio_attach" : "studio_open",
           what === "attach" ? { token } : { app: what },
         )) as { target: { app: string } };
         notice(t("已连接 ", "Connected to ") + result.target.app);
       } catch (e) {
         fail(errorText(e));
+      } finally {
+        launch.finish();
       }
       return;
     }
@@ -1908,6 +1919,7 @@ function Agent() {
 
     let completedNormally = false;
     let overlayTurnActive = false;
+    const studio = studioTurn(ctrl.signal, canAutoConnect, workTabs.open);
     try {
       // Unlimited rounds loop (no artificial max-step cap!)
       for (;;) {
@@ -2286,7 +2298,7 @@ function Agent() {
                 status: "running",
                 startedAt: performance.now(),
               });
-              const response = await client(callName, args, ctrl.signal);
+              const response = await studio.call(callName, args);
               const raw = JSON.stringify(response);
               resultText =
                 raw.length > 56000
@@ -2413,6 +2425,7 @@ function Agent() {
       fail(ctrl.signal.aborted ? t("已停止", "Stopped") : errorText(e));
       ctrl.abort();
     } finally {
+      studio.finish();
       if (overlayTurnActive && rtRef.current) {
         void computerUse.setOverlay(
           rtRef.current,
@@ -2494,8 +2507,8 @@ function Agent() {
         ? "#e59a3c"
         : "var(--meter-fill)";
 
-  return (
-    <div className="shell">
+  const chat = (
+    <div className="shell" inert={workTabs.active}>
       <Header
         title={thread.messages.length ? thread.title : undefined}
         rename={(nextTitle) => change({ ...thread, title: nextTitle })}
@@ -3681,6 +3694,7 @@ function Agent() {
       )}
     </div>
   );
+  return <>{workTabs.view}{chat}</>;
 }
 
 mount("agent", Agent);

@@ -316,6 +316,7 @@ test("Studio tools without host grants stay scoped to the main enabled conversat
     "studio_save",
   ]) {
     assert.equal(decideTool(p, call(name), "main"), "ask");
+    assert.equal(decideTool({ ...p, permission: "full" }, call(name), "main"), "allow");
     assert.equal(
       decideTool({ ...p, studio: false }, call(name), "main"),
       "deny",

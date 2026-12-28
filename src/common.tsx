@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { L, useLang, type LangPref } from "./i18n";
 import "./studio.css";
+import { useStudioConnection } from "./studioBridge";
 
 export const apps = {
   code: ["代码", "Code", Code2, "#5283d5"],
@@ -443,6 +444,7 @@ export function Header({
   const { app, rt, settings } = useApp();
   const { lang, t } = useLang();
   const Logo = apps[app][2];
+  const connection = useStudioConnection();
   const name = appLabel(app, lang);
   return (
     <header className="top">
@@ -452,6 +454,9 @@ export function Header({
           <>
             <Logo className="logo" />
             <b>{name}</b>
+            {connection && <Sparkles size={13} aria-label={connection.resume
+              ? t("Agent 已暂停", "Agent paused")
+              : t("Agent 已连接", "Agent connected")} />}
             <ChevronDown size={13} />
           </>
         }
@@ -468,9 +473,15 @@ export function Header({
           );
         })}
         <hr />
-        <button onClick={() => window.dispatchEvent(new Event("studio-pair"))}>
+        {connection?.resume && (
+          <button onClick={connection.resume}>
+            <Sparkles />
+            {t("恢复 Agent", "Resume Agent")}
+          </button>
+        )}
+        <button onClick={connection?.disconnect ?? (() => window.dispatchEvent(new Event("studio-pair")))}>
           <Sparkles />
-          {t("连接到 Agent", "Pair with Agent")}
+          {connection ? t("断开 Agent", "Disconnect Agent") : t("连接到 Agent", "Pair with Agent")}
         </button>
         <a href="index.html">
           <Globe color="currentColor" />

@@ -1,4 +1,4 @@
-import {useStudio,client,action,str,closePeers} from "./studioBridge";
+import {useStudio,useStudioConnection,client,action,str,closePeers} from "./studioBridge";
 import {keys} from "idb-keyval";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -220,6 +220,7 @@ const probeRuntime = () => probe({ timeoutMs: 3500 });
 
 function StudioPortal() {
   const { lang, pref, setPref, t } = useLang();
+  const connection = useStudioConnection();
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
@@ -706,11 +707,16 @@ function StudioPortal() {
                 ? t("请在新标签页继续", "Continue in the new tab")
                 : t("打开本地文件…", "Open local file…")}
             </button>
+            {connection?.resume && (
+              <button className="ntActionBtn" onClick={connection.resume}>
+                {t("恢复 Agent", "Resume Agent")}
+              </button>
+            )}
             <button
               className="ntActionBtn"
-              onClick={() => window.dispatchEvent(new Event("studio-pair"))}
+              onClick={connection?.disconnect ?? (() => window.dispatchEvent(new Event("studio-pair")))}
             >
-              {t("连接 Agent", "Pair Agent")}
+              {connection ? t("断开 Agent", "Disconnect Agent") : t("连接 Agent", "Pair Agent")}
             </button>
             {drafts
               .slice()

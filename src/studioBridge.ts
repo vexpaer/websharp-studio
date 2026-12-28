@@ -1,5 +1,5 @@
 // Studio commands run in the document's own renderer. No DOM selectors or host paths.
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { L } from "./i18n";
 import { catalog } from "./studioTools";
@@ -61,6 +61,33 @@ declare global {
   }
 }
 const tag = "websharp.studio.v1";
+// file: URLs have opaque origins. Carry a one-use launch receipt only in the
+// sessionStorage for the new tab or its embedded fallback. Never take policy
+// from model arguments, the URL, a pairing token or a remote message alone.
+const launchKey = tag + ".launch.";
+function takeLaunch(nonce: string) {
+  try {
+    const key = launchKey + nonce;
+    const value = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    return value === location.href;
+  } catch {
+    return false;
+  }
+}
+type InlineTab = (app: StudioApp, url: string) => Window;
+function launchReceipt(url: URL, nonce: string, autoConnect: boolean) {
+  const key = launchKey + nonce;
+  if (autoConnect && url.protocol === "file:") {
+    try {
+      sessionStorage.setItem(key, url.href);
+      return () => sessionStorage.removeItem(key);
+    } catch {
+      // Storage is unavailable. Keep the local confirmation.
+    }
+  }
+  return () => {};
+}
 function err(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
@@ -123,6 +150,22 @@ export function gesture<T>(
     p.el.style.bottom = "94px";
     signal.addEventListener("abort", cancel, { once: true });
   });
+}
+// Pairing belongs to the tab. The floating controls belong to work in progress.
+type Connection = { disconnect: () => void; resume?: () => void };
+let connection: Connection | undefined;
+export const getConnection = () => connection;
+export function onConnectionChange(notify: () => void) {
+  window.addEventListener("studio-connection", notify);
+  return () => window.removeEventListener("studio-connection", notify);
+}
+export function useStudioConnection() {
+  return useSyncExternalStore(onConnectionChange, getConnection);
+}
+function setConnection(next?: Connection) {
+  if (connection === next) return;
+  connection = next;
+  window.dispatchEvent(new Event("studio-connection"));
 }
 export function useStudio(app: StudioApp, adapter: Adapter) {
   const current = useRef<ReturnType<typeof install> | undefined>(undefined);
@@ -218,27 +261,48 @@ export function install(app: StudioApp, initial: Adapter) {
     bar?.el.remove();
     bar = undefined;
     paused = false;
+    setConnection();
   };
   function connect(port: MessagePort | BroadcastChannel) {
     disconnect();
     remote = port;
-    bar = promptBar(
-      "Web# Agent · " + app,
-      () => {
-        paused = !paused;
-        if (paused) busy?.abort();
-        if (bar)
-          bar.btn.textContent = paused
-            ? L("恢复", "Resume")
-            : L("暂停", "Pause");
-      },
-      L("暂停", "Pause"),
-    );
-    bar.add(L("接手", "Take over"), disconnect);
+    setConnection({ disconnect });
+    const turns = new Set<string>();
     let running = "";
+    function pause(value: boolean) {
+      if (remote !== port) return;
+      paused = value;
+      if (paused) busy?.abort();
+      setConnection({
+        disconnect,
+        resume: paused ? () => pause(false) : undefined,
+      });
+      renderControls();
+    }
+    function renderControls() {
+      if (remote !== port) return;
+      if (!turns.size && !running) {
+        bar?.el.remove();
+        bar = undefined;
+        return;
+      }
+      const label = paused ? L("恢复", "Resume") : L("暂停", "Pause");
+      if (bar) bar.btn.textContent = label;
+      else {
+        bar = promptBar("Web# Agent · " + app, () => pause(!paused), label);
+        bar.el.dataset.agentControls = app;
+        bar.add(L("接手", "Take over"), disconnect);
+      }
+    }
     port.onmessage = async ({ data }) => {
       if (remote !== port) return;
       if (data?.disconnect) return disconnect();
+      if (typeof data?.turn === "string") {
+        if (data.active) turns.add(data.turn);
+        else turns.delete(data.turn);
+        renderControls();
+        return;
+      }
       if (!data?.seq) return;
       if (data.cancel) {
         if (running === data.seq) busy?.abort();
@@ -249,22 +313,33 @@ export function install(app: StudioApp, initial: Adapter) {
         return;
       }
       running = data.seq;
+      renderControls();
       try {
         const out = await request(data.request);
         if (port === remote) port.postMessage({ seq: data.seq, out });
       } catch (e) {
         if (port === remote) port.postMessage({ seq: data.seq, error: err(e) });
+      } finally {
+        running = "";
+        renderControls();
       }
     };
     port.postMessage({ ready: info() });
   }
-  // A per-launch channel can only be transferred by the opening window.
-  const nonce = new URLSearchParams(location.hash.slice(1)).get("studioLaunch");
+  // Accept a per-launch channel only from the opener or the embedding Agent.
+  const launch = new URLSearchParams(location.hash.slice(1));
+  const nonce = launch.get("studioLaunch");
+  const host =
+    launch.has("studioFrame") && window.parent !== window
+      ? window.parent
+      : window.opener;
+  const autoLaunch =
+    nonce && location.protocol === "file:" && takeLaunch(nonce);
   const accept = (e: MessageEvent) => {
     if (
       !nonce ||
-      !window.opener ||
-      e.source !== window.opener ||
+      !host ||
+      e.source !== host ||
       e.origin !== window.origin ||
       e.data?.type !== tag ||
       e.data.nonce !== nonce ||
@@ -275,6 +350,7 @@ export function install(app: StudioApp, initial: Adapter) {
     const port = e.ports[0];
     if (
       location.protocol === "file:" &&
+      !(autoLaunch && e.data.autoConnect === true) &&
       !confirm(
         L(
           "允许打开此页的本地 Agent 连接当前编辑器？",
@@ -289,10 +365,10 @@ export function install(app: StudioApp, initial: Adapter) {
   };
   let announced = false;
   function announce() {
-    if (!announced && nonce && window.opener && active.ready !== false) {
+    if (!announced && nonce && host && active.ready !== false) {
       announced = true;
       window.addEventListener("message", accept);
-      window.opener.postMessage(
+      host.postMessage(
         { type: tag, nonce },
         location.protocol === "file:" ? "*" : location.origin,
       );
@@ -370,7 +446,12 @@ export function install(app: StudioApp, initial: Adapter) {
     },
   };
 }
-type Peer = { target: Target; send: Receiver; close: () => void };
+type Peer = {
+  target: Target;
+  send: Receiver;
+  close: () => void;
+  activity: (turn: string, active: boolean) => void;
+};
 const peers = new Map<string, Peer>();
 let lifetime = new AbortController();
 export function closePeers() {
@@ -407,7 +488,8 @@ function handshake(
       closed = true;
       unwatch();
       clearInterval(monitor);
-      if (peer) peers.delete(peer.target.tab);
+      if (peer && peers.get(peer.target.tab) === peer)
+        peers.delete(peer.target.tab);
       for (const callback of calls.values())
         callback({ error: "Disconnected" });
       port.postMessage({ disconnect: true });
@@ -450,7 +532,10 @@ function handshake(
           !catalog.includes(data.ready.app)
         )
           return close();
-        peer = { target: data.ready, send, close };
+        const activity = (turn: string, active: boolean) => {
+          if (!closed) port.postMessage({ turn, active });
+        };
+        peer = { target: data.ready, send, close, activity };
         peers.set(peer.target.tab, peer);
         unwatch();
         resolve(peer);
@@ -458,10 +543,47 @@ function handshake(
     };
   });
 }
-export async function client(
+// One model turn may span several editors and approvals. Standalone calls
+// (including MCP) have no turn, so the renderer tracks just their request.
+export function studioTurn(
+  signal: AbortSignal,
+  canAutoConnect: () => boolean,
+  inline: InlineTab,
+) {
+  const token = id();
+  const touched = new Set<Peer>();
+  function touch(peer: Peer) {
+    signal.throwIfAborted();
+    if (touched.has(peer)) return;
+    peer.activity(token, true);
+    touched.add(peer);
+  }
+  function finish() {
+    signal.removeEventListener("abort", finish);
+    for (const peer of touched) peer.activity(token, false);
+    touched.clear();
+  }
+  signal.addEventListener("abort", finish, { once: true });
+  return {
+    call: (name: string, args: Args) =>
+      dispatch(name, args, signal, touch, canAutoConnect, inline),
+    finish,
+  };
+}
+export function client(
   name: string,
   args: Args = {},
   signal = new AbortController().signal,
+): Promise<unknown> {
+  return dispatch(name, args, signal);
+}
+async function dispatch(
+  name: string,
+  args: Args,
+  signal: AbortSignal,
+  touch?: (peer: Peer) => void,
+  canAutoConnect?: () => boolean,
+  inline?: InlineTab,
 ): Promise<unknown> {
   signal = AbortSignal.any([signal, lifetime.signal]);
   signal.throwIfAborted();
@@ -483,12 +605,35 @@ export async function client(
       const nonce = id(),
         url = new URL(app + ".html#studioLaunch=" + nonce, location.href);
       const open = () => window.open(url.href, "_blank");
-      const child =
-        open() ??
-        (await gesture(L("打开 ", "Open ") + app, async () => open(), signal));
+      const auto = canAutoConnect?.() === true;
+      const clearReceipt = launchReceipt(url, nonce, auto);
+      let child: Window | null;
+      try {
+        child = open();
+      } finally {
+        clearReceipt();
+      }
+      let clearFrameReceipt: (() => void) | undefined;
+      if (!child && auto && inline) {
+        url.hash += "&studioFrame=1";
+        clearFrameReceipt = launchReceipt(url, nonce, auto);
+        try {
+          child = inline(app, url.href);
+        } catch (e) {
+          clearFrameReceipt();
+          throw e;
+        }
+      }
+      child ??= await gesture(
+        L("浏览器拦截了新标签页，点击打开 ", "Popup blocked. Click to open ") +
+          app,
+        async () => open(),
+        signal,
+      );
       if (!child) throw Error("Popup blocked");
       peer = await new Promise<Peer>((yes, no) => {
         function done() {
+          clearFrameReceipt?.();
           clearTimeout(timer);
           window.removeEventListener("message", receive);
           signal.removeEventListener("abort", abort);
@@ -509,7 +654,7 @@ export async function client(
           const channel = new MessageChannel();
           const pending = handshake(channel.port1, signal, app, child!);
           child!.postMessage(
-            { type: tag, nonce },
+            { type: tag, nonce, autoConnect: canAutoConnect?.() === true },
             location.protocol === "file:" ? "*" : location.origin,
             [channel.port2],
           );
@@ -520,6 +665,7 @@ export async function client(
         signal.addEventListener("abort", abort, { once: true });
       });
     }
+    touch?.(peer);
     return peer.send({ action: "describe" }, signal);
   }
   const target = obj(args.target) as Target,
@@ -528,6 +674,7 @@ export async function client(
   if (!["studio_inspect", "studio_invoke", "studio_save"].includes(name))
     throw Error("Unknown tool");
   const action = name.slice(7) as Request["action"];
+  touch?.(peer);
   const result = await peer.send(
     {
       action,

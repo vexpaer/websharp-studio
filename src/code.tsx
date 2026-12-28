@@ -587,10 +587,19 @@ function Code() {
       ),
     );
   }
-  const sessionKey = "studio.code.tabs.v1";
+  // Embedded editors share their parent's sessionStorage. Isolate recovery
+  // per launch, including a new tab that inherited an earlier Code session.
+  const [sessionKey] = useState(() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const base = "studio.code.tabs.v1";
+    return params.has("studioFrame") ? base + "." + params.get("studioLaunch") : base;
+  });
+  const [freshLaunch] = useState(() =>
+    new URLSearchParams(location.hash.slice(1)).has("studioLaunch"),
+  );
   useEffect(() => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
+      const saved = freshLaunch ? [] : JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
       if (
         Array.isArray(saved) &&
         saved.length &&

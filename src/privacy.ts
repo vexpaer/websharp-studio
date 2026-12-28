@@ -1,4 +1,4 @@
-import { install, action, str } from "./studioBridge";
+import { install, action, str, getConnection, onConnectionChange } from "./studioBridge";
 import { get, keys, del } from "idb-keyval";
 import { pack, type Film } from "./film";
 const headings = document.querySelectorAll("article h2");
@@ -116,10 +116,21 @@ install("privacy", {
     ),
   },
 });
-document
-  .querySelector("#pair")!
-  .addEventListener("click", () =>
-    window.dispatchEvent(new Event("studio-pair")),
-  );
+const pair = document.querySelector<HTMLButtonElement>("#pair")!;
+const resume = document.createElement("button");
+resume.textContent = "恢复 Agent · Resume";
+resume.hidden = true;
+pair.before(resume);
+onConnectionChange(() => {
+  const connection = getConnection();
+  pair.textContent = connection ? "断开 Agent · Disconnect" : "连接 Agent · Pair";
+  resume.hidden = !connection?.resume;
+  resume.onclick = connection?.resume ?? null;
+});
+pair.onclick = () => {
+  const connection = getConnection();
+  if (connection) connection.disconnect();
+  else window.dispatchEvent(new Event("studio-pair"));
+};
 if (location.hash)
   document.getElementById(location.hash.slice(1))?.scrollIntoView();

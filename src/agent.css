@@ -3568,3 +3568,44 @@ body.agent .filePreviewNotice {
   font-size: 12.5px;
 }
 
+
+/* Workspace tabs are used only if the browser declines a new window. */
+.agent .studioTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.agent .studioTabs > div {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-left: 1px solid var(--edge);
+  padding-left: 4px;
+}
+.agent .studioTabs button {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: var(--mute);
+}
+.agent .studioTabs button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.agent .studioTabs ~ .shell { height: calc(100dvh - 40px); }
+.agent .studioFrame {
+  position: fixed;
+  inset: 40px 0 0;
+  width: 100%;
+  height: calc(100dvh - 40px);
+  z-index: 2000;
+  background: var(--bg);
+  border: 0;
+}
