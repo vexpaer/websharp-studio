@@ -14,7 +14,9 @@
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",
     "test:unit": "node --experimental-strip-types --test tests/build-cache.test.mjs tests/workspace.test.mjs tests/agent-policy.test.mjs",
-    "test": "node --run test:unit && node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs",
+    "test": "node --run test:unit && node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs && node --run test:studio",
+    "studio:mcp": "node tools/studio-mcp.mjs",
+    "test:studio": "node tests/studio-bridge.mjs && node tests/studio-agent.mjs && node tests/studio-files.mjs && node tests/studio-mcp.mjs",
     "test:portal": "node tests/portal.mjs",
     "test:quest": "node tests/quest.mjs",
     "test:agent": "node tests/agent-ux.mjs && node tests/code-agent.mjs"
@@ -55,6 +57,7 @@
     "@tiptap/extension-underline": "2.27.1",
     "@tiptap/react": "2.27.1",
     "@tiptap/starter-kit": "2.27.1",
+    "@websharp/sdk": "file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz",
     "codemirror": "^6.0.2",
     "docx": "9.5.1",
     "dompurify": "3.3.3",
@@ -63,7 +66,8 @@
     "mammoth": "1.10.0",
     "marked": "15.0.12",
     "mp4-muxer": "5.2.2",
+    "paper": "0.12.18",
     "pptxgenjs": "4.0.1",
-    "@websharp/sdk": "file:vendor/websharp-sdk-0.1.5-1d20cbfdc6.tgz"
+    "svgpath": "2.6.0"
   }
 }

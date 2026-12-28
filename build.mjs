@@ -18,7 +18,7 @@ const apps = [
   "ppt",
 ];
 
-const cache = distributionCache(["index", ...apps],signingKey);
+const cache = distributionCache(["index", "privacy", ...apps],signingKey);
 if(process.argv.includes("--dev") && cache?.current) {
   console.log("Studio build verified. All outputs are up to date.");
   process.exit(0);
@@ -75,14 +75,26 @@ buildSingleHtml(
   }),
 );
 
+await bundle("src/privacy.ts","dist/examples","privacy","StudioPrivacy");
+writeFileSync("dist/examples/privacy.css","");
+buildSingleHtml("privacy",readFileSync("src/privacy.html","utf8").replace("</body>",'<script src="privacy.js"></script></body>'));
 studio.file("README.md", readFileSync("docs/studio.md"));
+studio.file("LICENSE", readFileSync("LICENSE"));
+studio.file("tools/studio-mcp.mjs", readFileSync("tools/studio-mcp.mjs"));
+studio.file("src/studioTools.ts", readFileSync("src/studioTools.ts"));
+const manifest = JSON.parse(readFileSync("package.json","utf8"));
+studio.file("package.json",JSON.stringify({
+  private: true, type:"module", name:"websharp-studio-offline",
+  scripts: {"studio:mcp":manifest.scripts["studio:mcp"]},
+  dependencies: {playwright:manifest.devDependencies.playwright}
+},null,2));
 const studioZip = await studio.generateAsync({
   type: "nodebuffer",
   compression: "DEFLATE",
 });
 writeFileSync("release/WebSharp-Studio.zip", studioZip);
 copyFileSync("release/WebSharp-Studio.zip", "dist/pages/WebSharp-Studio.zip");
-copyFileSync("src/privacy.html", "dist/pages/privacy.html");
+
 writeFileSync("dist/pages/.nojekyll", "");
 cache?.record();
 

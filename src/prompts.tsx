@@ -1,3 +1,5 @@
+import {action,useStudio,str,obj,client,closePeers} from "./studioBridge";
+import {useDisk,openAction,type Target} from "./disk";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -66,6 +68,7 @@ interface PromptBlock {
 }
 
 interface PromptVersion {
+  inputs?:Pick<PromptItem,"varValues"|"modelHint"|"presets">;
   id: string;
   version: number;
   note: string;
@@ -116,6 +119,7 @@ interface PromptLibrary {
 }
 
 interface DetectedVar {
+  conflict?:boolean;
   name: string;
   defaultValue: string;
 }
@@ -162,7 +166,7 @@ function extractVariables(item: PromptItem): DetectedVar[] {
           .filter((b) => b.enabled)
           .map((b) => b.content)
           .join("\n");
-  const seen = new Map<string, string>();
+  const seen = new Map<string, string>(),conflicts=new Set<string>();
   let match: RegExpExecArray | null;
   VAR_REGEX.lastIndex = 0;
   while ((match = VAR_REGEX.exec(source)) !== null) {
@@ -170,20 +174,30 @@ function extractVariables(item: PromptItem): DetectedVar[] {
     const def = (match[2] ?? "").trim();
     if (!seen.has(name)) seen.set(name, def);
     else if (!seen.get(name) && def) seen.set(name, def);
+    else if (def && seen.get(name) !== def) conflicts.add(name);
   }
-  return Array.from(seen.entries()).map(([name, defaultValue]) => ({
+  return Array.from(seen.entries()).map(([name, defaultValue]) => ({conflict:conflicts.has(name),
     name,
     defaultValue,
   }));
 }
 
+function valuesFor(item: PromptItem) {
+  return Object.fromEntries(
+    extractVariables(item).map((v) => [
+      v.name,
+      (Object.hasOwn(item.varValues, v.name) && item.varValues[v.name]) ||
+        v.defaultValue,
+    ]),
+  );
+}
 function renderTemplate(
   text: string,
   values: Record<string, string>,
 ): string {
   return text.replace(VAR_REGEX, (_, rawName: string, rawDef?: string) => {
     const name = rawName.trim();
-    const userVal = values[name];
+    const userVal = Object.hasOwn(values,name)?values[name]:undefined;
     if (userVal !== undefined && userVal !== "") return userVal;
     if (rawDef !== undefined && rawDef.trim() !== "") return rawDef.trim();
     return `{{${name}}}`;
@@ -192,12 +206,12 @@ function renderTemplate(
 
 function renderItemText(item: PromptItem): string {
   if (item.mode === "single") {
-    return renderTemplate(item.content, item.varValues);
+    return renderTemplate(item.content, valuesFor(item));
   }
   return item.blocks
     .filter((b) => b.enabled)
     .map((b) => {
-      const body = renderTemplate(b.content, item.varValues).trim();
+      const body = renderTemplate(b.content, valuesFor(item)).trim();
       return `[${b.role.toUpperCase()}]\n${body}`;
     })
     .join("\n\n");
@@ -205,13 +219,13 @@ function renderItemText(item: PromptItem): string {
 
 function renderOpenAIMessages(item: PromptItem): { role: PromptRole; content: string }[] {
   if (item.mode === "single") {
-    return [{ role: "user", content: renderTemplate(item.content, item.varValues) }];
+    return [{ role: "user", content: renderTemplate(item.content, valuesFor(item)) }];
   }
   return item.blocks
     .filter((b) => b.enabled && b.content.trim())
     .map((b) => ({
       role: b.role,
-      content: renderTemplate(b.content, item.varValues),
+      content: renderTemplate(b.content, valuesFor(item)),
     }));
 }
 
@@ -667,7 +681,35 @@ function PromptNotebook() {
   const [compareVersionId, setCompareVersionId] = useState<string>("");
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [multilineVars, setMultilineVars] = useState<Record<string, boolean>>({});
-  const [syncPath, setSyncPath] = useState<string>("");
+  const disk = useDisk(
+    lib,
+    "websharp-prompts.json",
+    [".json"],
+    async (x) =>
+      new Blob([JSON.stringify(x, null, 2)], { type: "application/json" }),
+  );
+  const syncPath = disk.filename;
+  async function openLibrary(file: File, target?: Target) {
+    const x: PromptLibrary = JSON.parse(await file.text());
+    if (
+      !x ||
+      typeof x.title !== "string" ||
+      !Array.isArray(x.folders) ||
+      !Array.isArray(x.items) ||
+      !x.items.every(
+        (i) =>
+          typeof i.id === "string" &&
+          typeof i.title === "string" &&
+          typeof i.content === "string" &&
+          i.varValues &&
+          [i.tags, i.versions, i.presets, i.blocks].every(Array.isArray),
+      )
+    )
+      throw Error(t("提示词库无效", "Invalid library"));
+    if (!confirm(t("打开并替换当前提示词库？", "Replace this library?")))
+      throw new DOMException("Cancelled", "AbortError");
+    if (disk.bind(x, target, file)) project.replace(x);
+  }
 
   const searchRef = useRef<HTMLInputElement>(null);
   const singleEditorRef = useRef<HTMLTextAreaElement>(null);
@@ -925,6 +967,34 @@ function PromptNotebook() {
                   enabled: true,
                 },
               ];
+        const enabled = blocks.filter((b) => b.enabled && b.content.trim());
+        if (enabled.map((b) => b.content).join("\n\n") !== it.content) {
+          const parts = it.content.split("\n\n");
+          if (parts.length === enabled.length)
+            return {
+              ...it,
+              mode: "chat",
+              blocks: blocks.map((b) =>
+                enabled.includes(b)
+                  ? { ...b, content: parts[enabled.indexOf(b)] }
+                  : b,
+              ),
+            };
+          return {
+            ...it,
+            mode: "chat",
+            blocks: [
+              ...blocks.map((b) => ({ ...b, enabled: false })),
+              {
+                id: uid(),
+                role: "user",
+                label: "Template",
+                enabled: true,
+                content: it.content,
+              },
+            ],
+          };
+        }
         return { ...it, mode: "chat", blocks };
       } else {
         const merged =
@@ -934,7 +1004,7 @@ function PromptNotebook() {
                 .map((b) => b.content)
                 .join("\n\n")
             : it.content;
-        return { ...it, mode: "single", content: merged || it.content };
+        return { ...it, mode: "single", content: merged };
       }
     });
   }
@@ -953,6 +1023,11 @@ function PromptNotebook() {
       createdAt: Date.now(),
       mode: activeItem.mode,
       content: activeItem.content,
+      inputs: structuredClone({
+        varValues: activeItem.varValues,
+        modelHint: activeItem.modelHint,
+        presets: activeItem.presets,
+      }),
       blocks: structuredClone(activeItem.blocks),
     };
     updateActive((it) => ({
@@ -967,7 +1042,7 @@ function PromptNotebook() {
   function restoreVersion(ver: PromptVersion) {
     updateActive((it) => ({
       ...it,
-      mode: ver.mode,
+      ...structuredClone(ver.inputs??{}),mode: ver.mode,
       content: ver.content,
       blocks: structuredClone(ver.blocks),
     }));
@@ -1018,6 +1093,7 @@ function PromptNotebook() {
   }
 
   async function copyText(key: string, text: string, countUse = true) {
+    if(countUse&&!checkVars())return;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -1025,8 +1101,7 @@ function PromptNotebook() {
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand("copy");
-      ta.remove();
+      const ok=document.execCommand("copy");ta.remove();if(!ok){notice(t("复制失败","Copy failed"));return}
     }
     if (countUse && activeItem) {
       updateActive((it) => ({ ...it, uses: it.uses + 1 }), false);
@@ -1036,30 +1111,44 @@ function PromptNotebook() {
     notice(t("已复制到剪贴板", "Copied to clipboard"));
   }
 
-  function sendToAgent() {
-    if (!activeItem) return;
-    const text = renderedText.trim();
-    if (!text) {
-      notice(t("当前提示词内容为空", "Prompt content is empty"));
-      return;
-    }
-    try {
-      localStorage.setItem("websharp.agent.incomingPrompt", text);
-    } catch {
-      /* ignore */
-    }
-    updateActive((it) => ({ ...it, uses: it.uses + 1 }), false);
-    const popup = window.open("agent.html", "_blank");
-    if (!popup) {
-      notice(
-        t(
-          "已暂存到剪贴交接区，可直接打开 Agent 页面粘贴使用",
-          "Prompt queued for Agent — open agent.html to load it automatically",
-        ),
+  function checkVars() {
+    if (!activeItem) return false;
+    const values = valuesFor(activeItem),
+      missing = detectedVars.find(
+        (v) =>
+          !values[v.name].trim() ||
+          (v.conflict && !activeItem.varValues[v.name]?.trim()),
       );
-    } else {
-      notice(t("已发送至 Web# Agent", "Sent to Web# Agent"));
-    }
+    if (!missing) return true;
+    setShowRight(true);
+    setInspectorTab("playground");
+    requestAnimationFrame(() => varInputRefs.current[missing.name]?.focus());
+    notice(t("请填写变量 ", "Missing variable ") + missing.name);
+    return false;
+  }
+  function sendToAgent() {
+    if (!activeItem || !checkVars() || !renderedText.trim()) return;
+    run(async () => {
+      const { target } = (await client("studio_open", { app: "agent" })) as {
+        target: unknown;
+      };
+      try {
+        await client("studio_invoke", {
+          target,
+          command: "draft",
+          input: {
+            text: renderedText,
+            messages: renderOpenAIMessages(activeItem),
+          },
+        });
+        updateActive((it) => ({ ...it, uses: it.uses + 1 }), false);
+        notice(
+          t("Agent 已接收草稿，等待发送", "Agent received draft for review"),
+        );
+      } finally {
+        closePeers();
+      }
+    });
   }
 
   function addTagFromDraft() {
@@ -1230,48 +1319,58 @@ function PromptNotebook() {
     notice(t(`已导入「${title}」`, `Imported "${title}"`));
   }
 
-  function syncSaveNative() {
-    if (!rt) return;
-    run(async () => {
-      const dir = await rt.fs.select({ kind: "directory", access: "readwrite" });
-      const target = rt.fs.child(dir.ref, "websharp-prompts.json");
-      const blob = new Blob([JSON.stringify(lib, null, 2)], {
-        type: "application/json",
-      });
-      await blob.stream().pipeTo(await rt.fs.write(target, { mode: "replace" }));
-      setSyncPath(target.path);
-      notice(
-        t(
-          `已同步保存到 ${target.path}`,
-          `Synced library to ${target.path}`,
-        ),
-      );
-    });
-  }
-
-  function syncLoadNative() {
-    if (!rt) return;
-    run(async () => {
-      const ref = await rt.fs.select({ kind: "file", access: "read" });
-      const text = await new Response(await rt.fs.read(ref.ref)).text();
-      const parsed = JSON.parse(text);
-      if (!parsed || !Array.isArray(parsed.items)) {
-        throw new Error(
-          t("文件不是有效的提示词库 JSON", "Not a valid prompt library JSON"),
+  useStudio("prompts", {
+    key: project.instance,
+    ready: project.ready,
+    version: lib,
+    save: disk.agentSave,
+    read: (a) => ({
+      prompts: lib.items
+        .filter((x) =>
+          x.title.toLowerCase().includes(str(a.query ?? "").toLowerCase()),
+        )
+        .map((x) => ({ id: x.id, title: x.title })),
+      active: activeItem?.id,
+      variables: detectedVars,
+      messages: activeItem && renderOpenAIMessages(activeItem),
+      versions: activeItem?.versions.map((x) => ({ id: x.id, note: x.note })),
+      disk: disk.statusKey,
+    }),
+    commands: {
+      openFile: openAction(disk, openLibrary),
+      select: action("Choose a prompt by id", (a) => {
+        if (!lib.items.some((x) => x.id === a.id))
+          throw Error("Unknown template");
+        updateLibrary((x) => ({ ...x, activeId: str(a.id) }));
+      }),
+      fill: action("Set values (object of named strings)", (a) => {
+        const values = Object.fromEntries(
+          Object.entries(obj(a.values)).map(([k, v]) => [k, str(v)]),
         );
-      }
-      updateLibrary(() => parsed);
-      setSyncPath(ref.displayPath);
-      notice(
-        t(
-          `已从本机载入 ${parsed.items.length} 条提示词`,
-          `Loaded ${parsed.items.length} prompts from disk`,
-        ),
-      );
-    });
-  }
-
-  // Global keyboard shortcuts: Ctrl+K search, Ctrl+S save version
+        updateActive((x) => ({
+          ...x,
+          varValues: { ...x.varValues, ...values },
+        }));
+      }),
+      snapshot: action("Save version with optional note", (a) =>
+        saveSnapshot(str(a.note ?? "")),
+      ),
+      compare: action(
+        "Compare snapshot id and current with current inputs",
+        (a) => {
+          const ver = activeItem?.versions.find((v) => v.id === a.id);
+          if (!ver || !activeItem) throw Error("Unknown version");
+          setCompareVersionId(ver.id);
+          return {
+            before: renderItemText({ ...activeItem, ...ver }),
+            current: renderedText,
+          };
+        },
+        "view",
+      ),
+      undo: action("Undo", project.undo),
+    },
+  });
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -1281,7 +1380,7 @@ function PromptNotebook() {
           searchRef.current?.focus();
           searchRef.current?.select();
         });
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         saveSnapshot();
       }
@@ -1302,7 +1401,10 @@ function PromptNotebook() {
         rename={(title) => updateLibrary((cur) => ({ ...cur, title }), false)}
         leading={
           <div className="line">
+            <button title={syncPath||"Ctrl+S"} onClick={()=>void disk.save()}><Save/>{disk.status}</button>
             <Menu label={t("文件", "File")} side="left">
+              <button onClick={()=>run(()=>disk.pick(openLibrary))}>{t("打开提示词库…","Open library…")}</button>
+              <button onClick={()=>void disk.save(true)}>{t("另存为…","Save As…")}</button>
               <button type="button" onClick={() => createNewPrompt("single")}>
                 <Plus /> {t("新建单模板提示词", "New Template Prompt")}
               </button>
@@ -1326,10 +1428,7 @@ function PromptNotebook() {
               {rt && (
                 <>
                   <hr />
-                  <button type="button" onClick={syncSaveNative}>
-                    <Save /> {t("同步保存到本机文件夹…", "Sync Save to Local Folder…")}
-                  </button>
-                  <button type="button" onClick={syncLoadNative}>
+                  <button type="button" onClick={()=>run(()=>disk.pickNative!(openLibrary))}>
                     <Folder /> {t("从本机 JSON 载入…", "Load from Local JSON…")}
                   </button>
                 </>
@@ -1819,7 +1918,7 @@ function PromptNotebook() {
                     type="button"
                     className="pnBtn"
                     onClick={() => saveSnapshot()}
-                    title={t("保存当前版本快照 (Ctrl+S)", "Save version snapshot (Ctrl+S)")}
+                    title={t("保存当前版本快照 (Ctrl+Alt+S)", "Save version snapshot (Ctrl+Alt+S)")}
                   >
                     <Bookmark />
                     {t("存快照", "Snapshot")}
@@ -1849,6 +1948,7 @@ function PromptNotebook() {
               {detectedVars.length > 0 && (
                 <div className="pnVarRibbon">
                   <span>{t("检测到变量：", "Variables:")}</span>
+                  {detectedVars.some(v=>v.conflict&&!activeItem.varValues[v.name])&&<span role="alert">{t("默认值冲突，请填写变量","Conflicting defaults. Enter a value")}</span>}
                   {detectedVars.map((v) => (
                     <button
                       key={v.name}
@@ -2317,7 +2417,7 @@ function PromptNotebook() {
                             <div key={b.id} className="pnPreviewBlock">
                               <div className="pnPreviewRoleTag">{b.role}</div>
                               <div>
-                                {renderTemplate(b.content, activeItem.varValues)}
+                                {renderTemplate(b.content,valuesFor(activeItem))}
                               </div>
                             </div>
                           ))
@@ -2396,8 +2496,8 @@ function PromptNotebook() {
                     {activeItem.versions.length === 0 ? (
                       <div style={{ fontSize: 12, color: "var(--p-muted)" }}>
                         {t(
-                          "尚无版本快照。按 Ctrl+S 或点击上方按钮记录里程碑，随时对比 Diff 并一键回滚。",
-                          "No snapshots yet. Press Ctrl+S or save above to track iterations and view line diffs.",
+                          "尚无版本快照。按 Ctrl+Alt+S 或点击上方按钮记录里程碑，随时对比 Diff 并一键回滚。",
+                          "No snapshots yet. Press Ctrl+Alt+S or save above to track iterations and view line diffs.",
                         )}
                       </div>
                     ) : (
@@ -2451,6 +2551,8 @@ function PromptNotebook() {
                     )}
                   </div>
 
+                  {activeDiff&&<details><summary>{t("使用同一组预设比较渲染结果","Compare rendered versions with identical inputs")}</summary>
+                  {[{name:t("当前输入","Current inputs"),values:activeItem.varValues},...activeItem.presets].map((preset,i)=><div key={i}><b>{preset.name}</b><pre style={{whiteSpace:"pre-wrap"}}>{renderItemText({...activeItem,...activeDiff.version,varValues:preset.values})}</pre><hr/><pre style={{whiteSpace:"pre-wrap"}}>{renderItemText({...activeItem,varValues:preset.values})}</pre></div>)}</details>}
                   {activeDiff && (
                     <div className="pnPanelSection">
                       <div className="pnDiffBox">

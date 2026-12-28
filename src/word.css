@@ -179,3 +179,7 @@
     break-inside: avoid;
   }
 }
+.paged .tiptap { background:repeating-linear-gradient(to bottom,transparent 0 969px,#acbed9 969px 971px) }
+@media print { .tiptap hr { break-after:page; visibility:hidden } .tiptap :is(h1,h2,h3){break-after:avoid} }
+
+::highlight(word-search) {background-color:#ffe498;color:#26201b}

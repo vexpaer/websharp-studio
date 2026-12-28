@@ -42,3 +42,52 @@ test("the most specific live picker result authorizes a document only in its ses
     path: "",
   });
 });
+
+import { writeOriginal } from "../src/nativeSave.ts";
+test("three saves preserve a selected single file ref, conflicts and session revocation fail closed", async () => {
+  const ref = { root: "selection:file", path: "" };
+  const writes = [];
+  let stamp = 1;
+  const session = {
+    fs: {
+      stat: async (r) => {
+        assert.equal(r, ref);
+        return { modifiedAt: String(stamp) };
+      },
+      write: async (r, o) => {
+        assert.equal(r, ref);
+        assert.equal(o.mode, "replace");
+        return new WritableStream({
+          write(bytes) {
+            writes.push(new TextDecoder().decode(bytes));
+          },
+          close() {
+            stamp++;
+          },
+        });
+      },
+    },
+  };
+  const path = "D:\\presentations\\talk.pptx";
+  let target = { path, ref, session, modified: "1" };
+  for (const value of ["one", "two", "three"]) {
+    target = await writeOriginal(
+      target,
+      new Blob([value]),
+      () => session,
+      "conflict",
+    );
+    assert.equal(target.path, path);
+    assert.equal(target.ref, ref);
+  }
+  stamp++;
+  await assert.rejects(
+    writeOriginal(target, new Blob(), () => session, "conflict"),
+    /conflict/,
+  );
+  await assert.rejects(
+    writeOriginal(target, new Blob(), () => ({}), "conflict"),
+    /session changed/,
+  );
+  assert.deepEqual(writes, ["one", "two", "three"]);
+});

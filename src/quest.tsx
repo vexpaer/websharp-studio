@@ -1,3 +1,4 @@
+import {useStudio,action,num} from "./studioBridge";
 import { useEffect, useRef, useState } from "react";
 import {
   probe,
@@ -118,6 +119,18 @@ function PermissionQuest() {
   const [workerRunning, setWorkerRunning] = useState(false);
   const [workerLines, setWorkerLines] = useState<string[]>([]);
   const [revokedCount, setRevokedCount] = useState(0);
+  useStudio("quest", {
+    key: "quest",
+    version: stage,
+    read: () => ({ stage, score, completed, orbsCollected }),
+    commands: {
+      stage: action(
+        "stage: 1 to 5, view stage only",
+        (a) => setStage(Math.trunc(num(a.stage, 1, 5)) as StageId),
+        "view",
+      ),
+    },
+  });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const workerRef = useRef<Proc | null>(null);

@@ -1,3 +1,5 @@
+import JSZip from "jszip";
+import { L } from "./i18n";
 import {
   Document,
   Packer,
@@ -17,7 +19,7 @@ import { raster } from "./scenes";
 import mammoth from "mammoth/mammoth.browser.min.js";
 import DOMPurify from "dompurify";
 export async function readDoc(f: File) {
-  if (f.name.endsWith(".txt")) {
+  if (f.name.toLowerCase().endsWith(".txt")) {
     const el = document.createElement("p");
     el.textContent = await f.text();
     return el.outerHTML.replaceAll("\n", "</p><p>");
@@ -112,7 +114,12 @@ async function inline(node: Node): Promise<Span[]> {
 }
 export async function writeDoc(html: string, title: string) {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  async function paragraph(el: Element, list?: string) {
+  async function paragraph(
+    el: Element,
+    list?: string,
+    level = 0,
+    instance = 1,
+  ) {
     const align = (el as HTMLElement).style.textAlign;
     const heading = (
       {
@@ -124,6 +131,7 @@ export async function writeDoc(html: string, title: string) {
     return new Paragraph({
       children: await inline(el),
       heading,
+      keepNext: !!heading,
       alignment:
         align === "center"
           ? AlignmentType.CENTER
@@ -132,12 +140,25 @@ export async function writeDoc(html: string, title: string) {
             : align === "justify"
               ? AlignmentType.JUSTIFIED
               : AlignmentType.LEFT,
-      bullet: list === "UL" ? { level: 0 } : undefined,
-      numbering: list === "OL" ? { reference: "list", level: 0 } : undefined,
+      bullet: list === "UL" ? { level } : undefined,
+      numbering:
+        list === "OL" ? { reference: "list", level, instance } : undefined,
       spacing: { after: 180, line: 360 },
     });
   }
   const blocks: (Paragraph | Table)[] = [];
+  let sequence = 0;
+  async function list(el: Element, level = 0, instance = ++sequence) {
+    for (const item of el.children) {
+      const body = item.cloneNode(true) as Element;
+      body.querySelectorAll("ol,ul").forEach((n) => n.remove());
+      blocks.push(
+        await paragraph(body, el.tagName, Math.min(8, level), instance),
+      );
+      for (const sub of item.children)
+        if (sub.matches("ol,ul")) await list(sub, level + 1, instance);
+    }
+  }
   for (const el of doc.body.children) {
     if (el instanceof HTMLTableElement) {
       const rows = await Promise.all(
@@ -149,7 +170,15 @@ export async function writeDoc(html: string, title: string) {
                 Array.from(
                   row.cells,
                   async (cell) =>
-                    new TableCell({ children: [await paragraph(cell)] }),
+                    new TableCell({
+                      columnSpan: cell.colSpan,
+                      rowSpan: cell.rowSpan,
+                      children: cell.querySelector(":scope > p")
+                        ? await Promise.all(
+                            [...cell.children].map((n) => paragraph(n)),
+                          )
+                        : [await paragraph(cell)],
+                    }),
                 ),
               ),
             }),
@@ -158,9 +187,9 @@ export async function writeDoc(html: string, title: string) {
       blocks.push(
         new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }),
       );
-    } else if (el.matches("ol,ul"))
-      for (const item of el.children)
-        blocks.push(await paragraph(item, el.tagName));
+    } else if (el.matches("ol,ul")) await list(el);
+    else if (el.matches("hr"))
+      blocks.push(new Paragraph({ pageBreakBefore: true }));
     else blocks.push(await paragraph(el));
   }
   return Packer.toBlob(
@@ -170,18 +199,107 @@ export async function writeDoc(html: string, title: string) {
         config: [
           {
             reference: "list",
-            levels: [
-              {
-                level: 0,
-                format: LevelFormat.DECIMAL,
-                text: "%1.",
-                alignment: AlignmentType.START,
-              },
-            ],
+            levels: Array.from({ length: 9 }, (_, level) => ({
+              level,
+              format: LevelFormat.DECIMAL,
+              text: "%" + (level + 1) + ".",
+              alignment: AlignmentType.START,
+            })),
           },
         ],
       },
-      sections: [{ children: blocks }],
+      sections: [
+        {
+          properties: {
+            page: {
+              size: { width: 11906, height: 16838 },
+              margin: { top: 1134, bottom: 1134, left: 1134, right: 1134 },
+            },
+          },
+          children: blocks,
+        },
+      ],
     }),
   );
+}
+
+// Patch plain text deltas in the original package. Keep every unrelated part.
+export async function wordSave(
+  html: string,
+  title: string,
+  source?: { bytes: ArrayBuffer; html: string },
+) {
+  if (!source) return writeDoc(html, title);
+  const parse = (s: string) => new DOMParser().parseFromString(s, "text/html");
+  const before = parse(source.html),
+    after = parse(html);
+  const collect = (doc: globalThis.Document) => {
+    const it = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const values: string[] = [];
+    while (it.nextNode()) {
+      values.push(it.currentNode.textContent || "");
+      it.currentNode.textContent = "#";
+    }
+    return values;
+  };
+  const a = collect(before),
+    b = collect(after);
+  if (a.length === b.length && before.body.innerHTML === after.body.innerHTML) {
+    const zip = await JSZip.loadAsync(source.bytes);
+    const xml = new DOMParser().parseFromString(
+      await zip.file("word/document.xml")!.async("string"),
+      "application/xml",
+    );
+    const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const nodes = Array.from(xml.getElementsByTagNameNS(ns, "t"));
+    const full = nodes.map((n) => n.textContent).join("");
+    let offset = 0,
+      ok = true;
+    const changes: { node: Element; value: string }[] = [];
+    for (const [i, value] of a.entries()) {
+      const pos = full.indexOf(value, offset);
+      if (pos < 0) {
+        ok = false;
+        break;
+      }
+      offset = pos + value.length;
+      if (value === b[i]) continue;
+      let at = 0;
+      const node = nodes.find((n) => {
+        const hit = at === pos && n.textContent === value;
+        at += n.textContent?.length || 0;
+        return hit;
+      });
+      if (
+        !node ||
+        (full !== a.join("") && full.indexOf(value) !== full.lastIndexOf(value))
+      ) {
+        ok = false;
+        break;
+      }
+      changes.push({ node, value: b[i] });
+    }
+    if (ok) {
+      for (const { node, value } of changes) {
+        node.textContent = value;
+        node.setAttributeNS(
+          "http://www.w3.org/XML/1998/namespace",
+          "xml:space",
+          "preserve",
+        );
+      }
+      zip.file("word/document.xml", new XMLSerializer().serializeToString(xml));
+      return zip.generateAsync({ type: "blob" });
+    }
+  }
+  if (
+    !confirm(
+      L(
+        "本次改动需重建 DOCX，未支持的批注、样式或页眉等可能丢失。继续保存？",
+        "Rebuilding this DOCX may discard unsupported formatting or comments. Save anyway?",
+      ),
+    )
+  )
+    throw new DOMException("Cancelled", "AbortError");
+  return writeDoc(html, title);
 }

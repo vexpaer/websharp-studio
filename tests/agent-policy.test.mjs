@@ -304,3 +304,27 @@ test("a blocked listener leaves the verified manual callback path available", as
     },
   );
 });
+
+test("Studio tools without host grants stay scoped to the main enabled conversation", () => {
+  const p = policy("ask", { enabled: false, cwd: "", studio: true });
+  assert.equal(decideTool(p, call("studio_list"), "main"), "allow");
+  for (const name of [
+    "studio_open",
+    "studio_attach",
+    "studio_inspect",
+    "studio_invoke",
+    "studio_save",
+  ]) {
+    assert.equal(decideTool(p, call(name), "main"), "ask");
+    assert.equal(
+      decideTool({ ...p, studio: false }, call(name), "main"),
+      "deny",
+    );
+    for (const actor of ["child", "reader"])
+      assert.equal(
+        decideTool({ ...p, permission: "full" }, call(name), actor),
+        "deny",
+      );
+  }
+  assert.equal(decideTool(p, call("shell"), "main"), "deny");
+});

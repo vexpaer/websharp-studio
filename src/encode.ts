@@ -17,6 +17,7 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
       !asset.file ||
       !(
         asset.id === f.music ||
+        asset.id === f.voice?.asset ||
         f.clips.some((c) => c.asset === asset.id && c.volume)
       )
     )
@@ -27,6 +28,17 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
         await ctx.decodeAudioData(await asset.file.arrayBuffer()),
       );
     } catch {
+      if (
+        asset.type === "video" &&
+        !confirm(
+          asset.name +
+            L(
+              " 无法解码音轨或未包含音轨。继续静音导出此素材？",
+              " has no decodable audio. Export this clip silently?",
+            ),
+        )
+      )
+        throw new DOMException("Cancelled", "AbortError");
       if (asset.type === "audio")
         throw Error(
           L(
@@ -66,7 +78,20 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
   };
   for (const { c, start } of timeline(f))
     attach(c.asset, start, c.start, c.end, c.speed, c.volume, c.fade);
-  if (f.music) attach(f.music, f.musicStart, 0, duration, 1, f.volume, 0);
+  if (f.music)
+    attach(
+      f.music,
+      f.musicStart,
+      f.musicOffset || 0,
+      duration + (f.musicOffset || 0),
+      1,
+      f.volume,
+      0,
+    );
+  if (f.voice) {
+    const { asset, start, volume, offset = 0 } = f.voice;
+    attach(asset, start, offset, duration + offset, 1, volume, 0);
+  }
   return ctx.startRendering();
 }
 export async function encode(
@@ -93,6 +118,22 @@ export async function encode(
     bitrate: 160000,
   };
   if (
+    window.AudioEncoder &&
+    !(await AudioEncoder.isConfigSupported(audioConfig)).supported
+  ) {
+    audioConfig.codec = "opus";
+    if (
+      (await AudioEncoder.isConfigSupported(audioConfig)).supported &&
+      !confirm(
+        L(
+          "此浏览器无法编码 AAC。改用 MP4 + Opus 音频？部分播放器需要 AAC。",
+          "AAC unavailable. Use MP4 with Opus audio? Some players require AAC.",
+        ),
+      )
+    )
+      throw new DOMException("Cancelled", "AbortError");
+  }
+  if (
     !window.VideoEncoder ||
     !window.AudioEncoder ||
     !(await VideoEncoder.isConfigSupported(videoConfig)).supported ||
@@ -108,7 +149,11 @@ export async function encode(
   const mux = new Muxer({
     target,
     video: { codec: "avc", width, height, frameRate: fps },
-    audio: { codec: "aac", sampleRate, numberOfChannels: 2 },
+    audio: {
+      codec: audioConfig.codec === "opus" ? "opus" : "aac",
+      sampleRate,
+      numberOfChannels: 2,
+    },
     fastStart: "in-memory",
     firstTimestampBehavior: "offset",
   });

@@ -1,3 +1,4 @@
+import {isStudio,studioTools} from "./studioTools";
 import { relativeTo, workspaceRef } from "./workspace";
 import { searchWorkspace } from "./workspaceSearch";
 import type { Session } from "@websharp/sdk";
@@ -252,6 +253,7 @@ export const readOnlyTools = agentTools.filter((t) =>
 export function getActiveTools(
   opts: {
     includeWorkspace: boolean;
+    includeStudio?: boolean;
     includeComputerUse?: boolean;
     includeSubagent?: boolean;
     includeSwarm?: boolean;
@@ -259,6 +261,7 @@ export function getActiveTools(
   },
 ): readonly Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
+  if(opts.includeStudio && !opts.readOnly) out.push(...studioTools);
   if (opts.includeWorkspace !== false) {
     out.push(...(opts.readOnly ? readOnlyTools : agentTools));
   }
@@ -319,6 +322,7 @@ export type ToolPolicy = {
   sessionAllowed: ReadonlySet<string>;
   guardDangerous: boolean;
   computerUse: boolean;
+  studio?:boolean;
 };
 
 export function decideTool(
@@ -326,6 +330,16 @@ export function decideTool(
   call: Tool,
   actor: "main" | "child" | "reader",
 ): "allow" | "ask" | "deny" {
+  if (isStudio(call.function.name)) {
+    if (!policy.studio || actor !== "main") return "deny";
+    if (call.function.name === "studio_list") return "allow";
+    if (
+      policy.permission === "ask" &&
+      !policy.sessionAllowed.has(call.function.name)
+    )
+      return "ask";
+    return "allow";
+  }
   if (!policy.enabled) return "deny";
   const name = call.function.name;
   const desktop = isComputerUseTool(name);

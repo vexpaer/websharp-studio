@@ -1,3 +1,7 @@
+import paper from "paper/dist/paper-core.js";
+import svgpath from "svgpath";
+import { useStudio, num, str, colour, action } from "./studioBridge";
+import { useDisk, openAction, type Target } from "./disk";
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   MousePointer2,
@@ -112,6 +116,8 @@ export interface VectorShape {
   y2?: number;
   arrowEnd?: boolean;
   nodes?: PathNode[];
+  contours?: { nodes: PathNode[]; closed: boolean }[];
+  sources?: VectorShape[];
   closed?: boolean;
   text?: string;
   fontSize?: number;
@@ -134,6 +140,12 @@ export interface VectorShape {
 }
 
 export interface VectorDoc {
+  svgSource?: {
+    text: string;
+    shapes: VectorShape[];
+    board: string;
+    layers: string;
+  };
   title: string;
   artboard: {
     width: number;
@@ -215,7 +227,7 @@ function nodesToPathD(nodes: PathNode[], closed = false): string {
       d += ` L ${fmt(cur.x)} ${fmt(cur.y)}`;
     }
   }
-  if (closed && nodes.length > 2) {
+  if (closed && nodes.length > 1) {
     const prev = nodes[nodes.length - 1];
     const cur = nodes[0];
     if (
@@ -236,6 +248,90 @@ function nodesToPathD(nodes: PathNode[], closed = false): string {
   return d;
 }
 
+const curveCache = new WeakMap<
+  VectorShape,
+  { x: number; y: number; w: number; h: number }
+>();
+function pathItem(d: string) {
+  if (!paper.project) paper.setup(new paper.Size(1, 1));
+  const p = new paper.CompoundPath(d);
+  p.remove();
+  return p;
+}
+function subPaths(d: string) {
+  const p = pathItem(d);
+  const paths = p.children
+    .map((raw) => {
+      const path = raw as paper.Path;
+      return {
+        closed: path.closed,
+        nodes: path.segments.map(({ point, handleIn, handleOut }) => ({
+          x: point.x,
+          y: point.y,
+          ...(handleIn.isZero()
+            ? {}
+            : { inX: point.x + handleIn.x, inY: point.y + handleIn.y }),
+          ...(handleOut.isZero()
+            ? {}
+            : { outX: point.x + handleOut.x, outY: point.y + handleOut.y }),
+        })),
+      };
+    })
+    .filter((p) => p.nodes.length);
+  if (!paths.length) throw Error("Empty vector path");
+  const [first, ...contours] = paths;
+  return { ...first, contours };
+}
+function pathOf(s: VectorShape) {
+  return [
+    nodesToPathD(s.nodes || [], s.closed),
+    ...(s.contours || []).map((c) => nodesToPathD(c.nodes, c.closed)),
+  ].join(" ");
+}
+function rotatePoint(x: number, y: number, s: VectorShape) {
+  const b = shapeBounds(s),
+    cx = b.x + b.w / 2,
+    cy = b.y + b.h / 2,
+    angle = (-s.rotation * Math.PI) / 180;
+  return {
+    x: cx + (x - cx) * Math.cos(angle) - (y - cy) * Math.sin(angle),
+    y: cy + (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle),
+  };
+}
+function rotation(s: VectorShape) {
+  const b = shapeBounds(s);
+  return (
+    "rotate(" + s.rotation + " " + (b.x + b.w / 2) + " " + (b.y + b.h / 2) + ")"
+  );
+}
+function booleanShape(a: VectorShape, b: VectorShape, op: string) {
+  const toItem = (s: VectorShape) => {
+    if (s.kind === "text" || s.kind === "line")
+      throw Error("Select two closed shapes");
+    const p = pathItem(pathOf(convertToPath(s)));
+    p.rotate(s.rotation);
+    return p;
+  };
+  const x = toItem(a),
+    y = toItem(b);
+  if (
+    op !== "unite" &&
+    op !== "subtract" &&
+    op !== "intersect" &&
+    op !== "exclude"
+  )
+    throw Error("Unknown path operation");
+  const result = x[op](y, { insert: false });
+  if (!result.pathData) throw Error(L("运算结果为空", "Empty result"));
+  return {
+    ...a,
+    kind: "path" as const,
+    rotation: 0,
+    ...subPaths(result.pathData),
+    sources: [a, b],
+  };
+}
+
 function shapeBounds(s: VectorShape): {
   x: number;
   y: number;
@@ -253,27 +349,27 @@ function shapeBounds(s: VectorShape): {
     };
   }
   if (s.kind === "path" && s.nodes?.length) {
-    let minX = Infinity,
-      minY = Infinity,
-      maxX = -Infinity,
-      maxY = -Infinity;
-    for (const n of s.nodes) {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x);
-      maxY = Math.max(maxY, n.y);
-    }
-    return {
-      x: minX,
-      y: minY,
-      w: Math.max(4, maxX - minX),
-      h: Math.max(4, maxY - minY),
+    const cached = curveCache.get(s);
+    if (cached) return cached;
+    const { x, y, width, height } = pathItem(pathOf(s)).bounds;
+    const bounds = {
+      x,
+      y,
+      w: Math.max(0.01, width),
+      h: Math.max(0.01, height),
     };
+    curveCache.set(s, bounds);
+    return bounds;
   }
   if (s.kind === "text") {
     const fs = s.fontSize || 36;
     const estW = Math.max(40, (s.text || "Text").length * fs * 0.62);
-    return { x: s.x, y: s.y - fs * 0.85, w: Math.max(s.w || 0, estW), h: fs * 1.25 };
+    return {
+      x: s.x,
+      y: s.y - fs * 0.85,
+      w: Math.max(s.w || 0, estW),
+      h: fs * 1.25,
+    };
   }
   return { x: s.x, y: s.y, w: Math.max(2, s.w), h: Math.max(2, s.h) };
 }
@@ -293,6 +389,12 @@ function moveShape(s: VectorShape, dx: number, dy: number): VectorShape {
       ...s,
       x: s.x + dx,
       y: s.y + dy,
+      contours: s.contours?.map((c) => ({
+        ...c,
+        nodes: moveShape({ ...s, contours: undefined, nodes: c.nodes }, dx, dy)
+          .nodes!,
+      })),
+      sources: s.sources?.map((src) => moveShape(src, dx, dy)),
       nodes: s.nodes.map((n) => ({
         ...n,
         x: n.x + dx,
@@ -335,6 +437,14 @@ function scaleShapeToBounds(
       y: to.y,
       w: to.w,
       h: to.h,
+      contours: s.contours?.map((c) => ({
+        ...c,
+        nodes: scaleShapeToBounds(
+          { ...s, contours: undefined, nodes: c.nodes },
+          from,
+          to,
+        ).nodes!,
+      })),
       nodes: s.nodes.map((n) => ({
         ...n,
         x: mapX(n.x),
@@ -348,7 +458,14 @@ function scaleShapeToBounds(
   }
   if (s.kind === "text") {
     const nextFs = Math.max(8, Math.round((s.fontSize || 36) * sy));
-    return { ...s, x: to.x, y: to.y + nextFs * 0.85, w: to.w, h: to.h, fontSize: nextFs };
+    return {
+      ...s,
+      x: to.x,
+      y: to.y + nextFs * 0.85,
+      w: to.w,
+      h: to.h,
+      fontSize: nextFs,
+    };
   }
   return { ...s, x: to.x, y: to.y, w: to.w, h: to.h };
 }
@@ -357,6 +474,42 @@ function convertToPath(s: VectorShape): VectorShape {
   if (s.kind === "path") return s;
   let nodes: PathNode[] = [];
   let closed = true;
+  if (s.kind === "rect" && s.rx) {
+    const r = Math.min(s.rx, s.w / 2, s.h / 2),
+      { x, y, w, h } = s,
+      arc = " A " + r + " " + r + " 0 0 1 ";
+    const d =
+      "M " +
+      (x + r) +
+      " " +
+      y +
+      " H " +
+      (x + w - r) +
+      arc +
+      (x + w) +
+      " " +
+      (y + r) +
+      " V " +
+      (y + h - r) +
+      arc +
+      (x + w - r) +
+      " " +
+      (y + h) +
+      " H " +
+      (x + r) +
+      arc +
+      x +
+      " " +
+      (y + h - r) +
+      " V " +
+      (y + r) +
+      arc +
+      (x + r) +
+      " " +
+      y +
+      " Z";
+    return { ...s, kind: "path", ...subPaths(d) };
+  }
   if (s.kind === "rect") {
     nodes = [
       { x: s.x, y: s.y },
@@ -371,15 +524,53 @@ function convertToPath(s: VectorShape): VectorShape {
       ry = s.h / 2,
       k = 0.55228475;
     nodes = [
-      { x: cx, y: cy - ry, inX: cx - rx * k, inY: cy - ry, outX: cx + rx * k, outY: cy - ry, smooth: true },
-      { x: cx + rx, y: cy, inX: cx + rx, inY: cy - ry * k, outX: cx + rx, outY: cy + ry * k, smooth: true },
-      { x: cx, y: cy + ry, inX: cx + rx * k, inY: cy + ry, outX: cx - rx * k, outY: cy + ry, smooth: true },
-      { x: cx - rx, y: cy, inX: cx - rx, inY: cy + ry * k, outX: cx - rx, outY: cy - ry * k, smooth: true },
+      {
+        x: cx,
+        y: cy - ry,
+        inX: cx - rx * k,
+        inY: cy - ry,
+        outX: cx + rx * k,
+        outY: cy - ry,
+        smooth: true,
+      },
+      {
+        x: cx + rx,
+        y: cy,
+        inX: cx + rx,
+        inY: cy - ry * k,
+        outX: cx + rx,
+        outY: cy + ry * k,
+        smooth: true,
+      },
+      {
+        x: cx,
+        y: cy + ry,
+        inX: cx + rx * k,
+        inY: cy + ry,
+        outX: cx - rx * k,
+        outY: cy + ry,
+        smooth: true,
+      },
+      {
+        x: cx - rx,
+        y: cy,
+        inX: cx - rx,
+        inY: cy + ry * k,
+        outX: cx - rx,
+        outY: cy - ry * k,
+        smooth: true,
+      },
     ];
   } else if (s.kind === "polygon") {
-    nodes = polygonPoints(s.x, s.y, s.w, s.h, s.sides, s.star, s.innerRatio).map(
-      (p) => ({ x: p.x, y: p.y }),
-    );
+    nodes = polygonPoints(
+      s.x,
+      s.y,
+      s.w,
+      s.h,
+      s.sides,
+      s.star,
+      s.innerRatio,
+    ).map((p) => ({ x: p.x, y: p.y }));
   } else if (s.kind === "line") {
     closed = false;
     nodes = [
@@ -398,7 +589,10 @@ function convertToPath(s: VectorShape): VectorShape {
   };
 }
 
-function simplifyFreehand(pts: { x: number; y: number }[], minDist = 8): PathNode[] {
+function simplifyFreehand(
+  pts: { x: number; y: number }[],
+  minDist = 8,
+): PathNode[] {
   if (pts.length <= 2) return pts.map((p) => ({ x: p.x, y: p.y }));
   const filtered = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
@@ -442,7 +636,13 @@ function emptyDoc(): VectorDoc {
       snap: false,
     },
     layers: [
-      { id: layerId, name: L("图层 1", "Layer 1"), visible: true, locked: false, color: "#ff9a00" },
+      {
+        id: layerId,
+        name: L("图层 1", "Layer 1"),
+        visible: true,
+        locked: false,
+        color: "#ff9a00",
+      },
     ],
     shapes: [],
   };
@@ -464,9 +664,27 @@ function sampleDoc(): VectorDoc {
       snap: false,
     },
     layers: [
-      { id: bgLayer, name: L("背景层", "Background"), visible: true, locked: false, color: "#3b82f6" },
-      { id: artLayer, name: L("插画图形", "Illustration"), visible: true, locked: false, color: "#ff9a00" },
-      { id: typeLayer, name: L("文字排版", "Typography"), visible: true, locked: false, color: "#22c55e" },
+      {
+        id: bgLayer,
+        name: L("背景层", "Background"),
+        visible: true,
+        locked: false,
+        color: "#3b82f6",
+      },
+      {
+        id: artLayer,
+        name: L("插画图形", "Illustration"),
+        visible: true,
+        locked: false,
+        color: "#ff9a00",
+      },
+      {
+        id: typeLayer,
+        name: L("文字排版", "Typography"),
+        visible: true,
+        locked: false,
+        color: "#22c55e",
+      },
     ],
     shapes: [
       {
@@ -530,8 +748,24 @@ function sampleDoc(): VectorDoc {
         closed: true,
         nodes: [
           { x: 60, y: 560 },
-          { x: 340, y: 390, inX: 220, inY: 430, outX: 460, outY: 350, smooth: true },
-          { x: 740, y: 490, inX: 600, inY: 520, outX: 880, outY: 460, smooth: true },
+          {
+            x: 340,
+            y: 390,
+            inX: 220,
+            inY: 430,
+            outX: 460,
+            outY: 350,
+            smooth: true,
+          },
+          {
+            x: 740,
+            y: 490,
+            inX: 600,
+            inY: 520,
+            outX: 880,
+            outY: 460,
+            smooth: true,
+          },
           { x: 1140, y: 410 },
           { x: 1140, y: 740 },
           { x: 60, y: 740 },
@@ -562,8 +796,24 @@ function sampleDoc(): VectorDoc {
         closed: true,
         nodes: [
           { x: 60, y: 610 },
-          { x: 410, y: 520, inX: 250, inY: 510, outX: 570, outY: 530, smooth: true },
-          { x: 860, y: 630, inX: 720, inY: 660, outX: 1000, outY: 600, smooth: true },
+          {
+            x: 410,
+            y: 520,
+            inX: 250,
+            inY: 510,
+            outX: 570,
+            outY: 530,
+            smooth: true,
+          },
+          {
+            x: 860,
+            y: 630,
+            inX: 720,
+            inY: 660,
+            outX: 1000,
+            outY: 600,
+            smooth: true,
+          },
           { x: 1140, y: 540 },
           { x: 1140, y: 740 },
           { x: 60, y: 740 },
@@ -673,12 +923,28 @@ function sampleDoc(): VectorDoc {
 
 function buildStandaloneSvg(doc: VectorDoc): string {
   const { width, height, bg, transparent } = doc.artboard;
-  const visibleLayers = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
+  // Reject markup in attribute values from third party vector files.
+  JSON.stringify(doc, (key, v) => {
+    if (
+      key !== "text" &&
+      key !== "name" &&
+      key !== "title" &&
+      typeof v === "string" &&
+      /["<>]|url\s*\(/i.test(v)
+    )
+      throw Error("Unsupported SVG attribute");
+    return v;
+  });
+  const visibleLayers = new Set(
+    doc.layers.filter((l) => l.visible).map((l) => l.id),
+  );
   const defs: string[] = [];
   const body: string[] = [];
 
   if (!transparent) {
-    body.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${bg}" />`);
+    body.push(
+      `<rect x="0" y="0" width="${width}" height="${height}" fill="${bg}" />`,
+    );
   }
 
   for (const s of doc.shapes) {
@@ -708,7 +974,9 @@ function buildStandaloneSvg(doc: VectorDoc): string {
     const b = shapeBounds(s);
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
-    const tf = s.rotation ? ` transform="rotate(${s.rotation} ${cx} ${cy})"` : "";
+    const tf = s.rotation
+      ? ` transform="rotate(${s.rotation} ${cx} ${cy})"`
+      : "";
     const strokeAttr =
       s.stroke && s.stroke !== "none" && s.strokeWidth > 0
         ? ` stroke="${s.stroke}" stroke-width="${s.strokeWidth}" stroke-linecap="${s.strokeCap}"${s.strokeDash ? ` stroke-dasharray="${s.strokeDash}"` : ""}`
@@ -716,20 +984,34 @@ function buildStandaloneSvg(doc: VectorDoc): string {
     const common = `fill="${fillAttr}"${strokeAttr} opacity="${s.opacity}"${s.blendMode !== "normal" ? ` style="mix-blend-mode:${s.blendMode}"` : ""}${tf}`;
 
     if (s.kind === "rect") {
-      body.push(`<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="${s.rx || 0}" ${common} />`);
+      body.push(
+        `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="${s.rx || 0}" ${common} />`,
+      );
     } else if (s.kind === "ellipse") {
-      body.push(`<ellipse cx="${s.x + s.w / 2}" cy="${s.y + s.h / 2}" rx="${s.w / 2}" ry="${s.h / 2}" ${common} />`);
+      body.push(
+        `<ellipse cx="${s.x + s.w / 2}" cy="${s.y + s.h / 2}" rx="${s.w / 2}" ry="${s.h / 2}" ${common} />`,
+      );
     } else if (s.kind === "polygon") {
-      const pts = polygonPoints(s.x, s.y, s.w, s.h, s.sides, s.star, s.innerRatio)
+      const pts = polygonPoints(
+        s.x,
+        s.y,
+        s.w,
+        s.h,
+        s.sides,
+        s.star,
+        s.innerRatio,
+      )
         .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
         .join(" ");
       body.push(`<polygon points="${pts}" ${common} />`);
     } else if (s.kind === "line") {
       const x2 = s.x2 ?? s.x + s.w;
       const y2 = s.y2 ?? s.y + s.h;
-      body.push(`<line x1="${s.x}" y1="${s.y}" x2="${x2}" y2="${y2}" ${common} />`);
+      body.push(
+        `<line x1="${s.x}" y1="${s.y}" x2="${x2}" y2="${y2}" ${common} />`,
+      );
     } else if (s.kind === "path" && s.nodes?.length) {
-      body.push(`<path d="${nodesToPathD(s.nodes, s.closed)}" ${common} />`);
+      body.push(`<path d="${pathOf(s)}" ${common} />`);
     } else if (s.kind === "text") {
       const esc = (s.text || "")
         .replaceAll("&", "&amp;")
@@ -741,7 +1023,7 @@ function buildStandaloneSvg(doc: VectorDoc): string {
     }
   }
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">\n${defs.length ? `  <defs>\n    ${defs.join("\n    ")}\n  </defs>\n` : ""}  ${body.join("\n  ")}\n</svg>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg data-studio="1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">\n${defs.length ? `  <defs>\n    ${defs.join("\n    ")}\n  </defs>\n` : ""}  ${body.join("\n  ")}\n</svg>\n`;
 }
 
 async function exportPngBlob(doc: VectorDoc, scale = 2): Promise<Blob> {
@@ -762,7 +1044,10 @@ async function exportPngBlob(doc: VectorDoc, scale = 2): Promise<Blob> {
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0);
     return await new Promise<Blob>((ok, no) =>
-      canvas.toBlob((b) => (b ? ok(b) : no(Error("PNG export failed"))), "image/png"),
+      canvas.toBlob(
+        (b) => (b ? ok(b) : no(Error("PNG export failed"))),
+        "image/png",
+      ),
     );
   } finally {
     URL.revokeObjectURL(url);
@@ -774,38 +1059,110 @@ function importSvgText(text: string, fallbackTitle: string): VectorDoc {
   const dom = parser.parseFromString(text, "image/svg+xml");
   const svg = dom.querySelector("svg");
   if (!svg) throw Error(L("无效的 SVG 文件", "Invalid SVG file"));
-  const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const vb = (svg.getAttribute("viewBox") || "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
   const width =
-    (vb.length === 4 && vb[2] > 0 ? vb[2] : Number(svg.getAttribute("width"))) ||
-    1200;
+    (vb.length === 4 && vb[2] > 0
+      ? vb[2]
+      : Number(svg.getAttribute("width"))) || 1200;
   const height =
-    (vb.length === 4 && vb[3] > 0 ? vb[3] : Number(svg.getAttribute("height"))) ||
-    800;
+    (vb.length === 4 && vb[3] > 0
+      ? vb[3]
+      : Number(svg.getAttribute("height"))) || 800;
 
   const layerId = uid();
   const shapes: VectorShape[] = [];
-  const baseStyle = (el: Element): Pick<VectorShape, "fillType" | "fill" | "gradientEnd" | "gradientAngle" | "stroke" | "strokeWidth" | "strokeDash" | "strokeCap" | "opacity" | "rotation" | "blendMode"> => {
-    const f = el.getAttribute("fill") || "#3b82f6";
+  const baseStyle = (
+    el: Element,
+  ): Pick<
+    VectorShape,
+    | "fillType"
+    | "fill"
+    | "gradientEnd"
+    | "gradientAngle"
+    | "stroke"
+    | "strokeWidth"
+    | "strokeDash"
+    | "strokeCap"
+    | "opacity"
+    | "rotation"
+    | "blendMode"
+  > => {
+    const f = el.getAttribute("fill") || "#000000";
+    const gradient = dom.getElementById(/^url\(#([^)]+)\)$/.exec(f)?.[1] ?? "");
+    const stops = gradient?.querySelectorAll("stop");
+    const angle = gradient
+      ? (Math.atan2(
+          parseFloat(gradient.getAttribute("y2") || "0") -
+            parseFloat(gradient.getAttribute("y1") || "0"),
+          parseFloat(gradient.getAttribute("x2") || "100") -
+            parseFloat(gradient.getAttribute("x1") || "0"),
+        ) *
+          180) /
+        Math.PI
+      : 0;
     const st = el.getAttribute("stroke") || "none";
-    const sw = Number(el.getAttribute("stroke-width")) || (st !== "none" ? 2 : 0);
+    const sw =
+      Number(el.getAttribute("stroke-width")) || (st !== "none" ? 2 : 0);
     return {
-      fillType: f === "none" ? "none" : "solid",
-      fill: f.startsWith("url(") ? "#3b82f6" : f === "none" ? "#3b82f6" : f,
-      gradientEnd: "#8b5cf6",
-      gradientAngle: 0,
+      fillType: gradient
+        ? gradient.localName === "linearGradient"
+          ? "linear"
+          : "radial"
+        : f === "none"
+          ? "none"
+          : "solid",
+      fill:
+        stops?.[0]?.getAttribute("stop-color") ||
+        (f.startsWith("url(") || f === "none" ? "#3b82f6" : f),
+      gradientEnd:
+        stops?.[stops.length - 1]?.getAttribute("stop-color") || "#8b5cf6",
+      gradientAngle: angle,
       stroke: st,
       strokeWidth: sw,
       strokeDash: el.getAttribute("stroke-dasharray") || "",
       strokeCap: "round",
       opacity: Number(el.getAttribute("opacity") ?? 1),
-      rotation: 0,
+      rotation: parseFloat(
+        /^rotate\(([-.\d]+)/.exec(el.getAttribute("transform") || "")?.[1] ||
+          "0",
+      ),
       blendMode: "normal",
     };
   };
 
-  for (const el of Array.from(svg.querySelectorAll("rect,circle,ellipse,line,polygon,polyline,text"))) {
+  for (const el of Array.from(
+    svg.querySelectorAll("path,rect,circle,ellipse,line,polygon,polyline,text"),
+  )) {
     const tag = el.tagName.toLowerCase();
+    if (el.closest("defs,clipPath,mask,symbol")) continue;
     const st = baseStyle(el);
+    if (tag === "path") {
+      const d = el.getAttribute("d");
+      if (!d) continue;
+      const transform = el.getAttribute("transform") || "";
+      const data =
+        transform && !transform.startsWith("rotate(")
+          ? svgpath(d).transform(transform).toString()
+          : d;
+      shapes.push({
+        id: uid(),
+        kind: "path",
+        name: "Path",
+        layerId,
+        visible: true,
+        locked: false,
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 1,
+        ...st,
+        ...subPaths(data),
+      });
+      continue;
+    }
     if (tag === "rect") {
       shapes.push({
         id: uid(),
@@ -930,14 +1287,104 @@ function importSvgText(text: string, fallbackTitle: string): VectorDoc {
       width,
       height,
       bg: "#ffffff",
-      transparent: false,
+      transparent: true,
       showGrid: false,
       gridSize: 40,
       snap: false,
     },
-    layers: [{ id: layerId, name: "SVG Layer", visible: true, locked: false, color: "#ff9a00" }],
+    layers: [
+      {
+        id: layerId,
+        name: "SVG Layer",
+        visible: true,
+        locked: false,
+        color: "#ff9a00",
+      },
+    ],
     shapes,
   };
+}
+
+// Keep unrelated SVG nodes, defs, transforms and metadata in the original tree.
+function patchSVG(d: VectorDoc): string | undefined {
+  const base = d.svgSource;
+  if (
+    !base ||
+    base.shapes.length !== d.shapes.length ||
+    JSON.stringify(d.artboard) !== base.board ||
+    JSON.stringify(d.layers) !== base.layers
+  )
+    return;
+  const dom = new DOMParser().parseFromString(base.text, "image/svg+xml");
+  if (dom.querySelector("parsererror,script,foreignObject")) return;
+  const nodes = Array.from(
+    dom.querySelectorAll("path,rect,circle,ellipse,line,polygon,polyline,text"),
+  ).filter((n) => !n.closest("defs,clipPath,mask,symbol"));
+  if (nodes.length !== d.shapes.length) return;
+  for (const [i, s] of d.shapes.entries()) {
+    const old = base.shapes[i],
+      el = nodes[i];
+    if (s.id !== old.id || s.kind !== old.kind) return;
+    for (const key of Object.keys({ ...old, ...s }) as (keyof VectorShape)[]) {
+      if (JSON.stringify(s[key]) === JSON.stringify(old[key])) continue;
+      switch (key) {
+        case "fill":
+        case "fillType":
+          if (!["none", "solid"].includes(s.fillType)) return;
+          el.setAttribute("fill", s.fillType === "none" ? "none" : s.fill);
+          if ((el as SVGElement).style.fill)
+            (el as SVGElement).style.fill =
+              s.fillType === "none" ? "none" : s.fill;
+          break;
+        case "opacity":
+        case "stroke":
+        case "strokeWidth":
+        case "rx":
+          el.setAttribute(
+            key === "strokeWidth" ? "stroke-width" : key,
+            String(s[key]),
+          );
+          break;
+        case "x":
+        case "y":
+        case "w":
+        case "h":
+          if (s.kind === "path") break;
+          if (s.kind !== "rect" && s.kind !== "text") return;
+          el.setAttribute(
+            key === "w" ? "width" : key === "h" ? "height" : key,
+            String(s[key]),
+          );
+          break;
+        case "nodes":
+        case "contours":
+        case "closed":
+          if (
+            el.localName !== "path" ||
+            (el.hasAttribute("transform") &&
+              !el.getAttribute("transform")?.startsWith("rotate("))
+          )
+            return;
+          el.setAttribute("d", pathOf(s));
+          break;
+        case "rotation":
+          if (
+            el.hasAttribute("transform") &&
+            !el.getAttribute("transform")?.startsWith("rotate(")
+          )
+            return;
+          el.setAttribute("transform", rotation(s));
+          break;
+        case "text":
+          if (el.children.length) return;
+          el.textContent = s.text ?? "";
+          break;
+        default:
+          return;
+      }
+    }
+  }
+  return new XMLSerializer().serializeToString(dom);
 }
 
 function Illustrator() {
@@ -952,7 +1399,9 @@ function Illustrator() {
   const [tool, setTool] = useState<ToolId>("select");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeLayerId, setActiveLayerId] = useState("");
-  const [inspTab, setInspTab] = useState<"props" | "layers" | "artboard">("props");
+  const [inspTab, setInspTab] = useState<"props" | "layers" | "artboard">(
+    "props",
+  );
   const [zoom, setZoom] = useState(0.68);
   const [pan, setPan] = useState({ x: 80, y: 42 });
   const [activeFill, setActiveFill] = useState("#ff9a00");
@@ -963,7 +1412,9 @@ function Illustrator() {
 
   // Pen tool live draft state
   const [penNodes, setPenNodes] = useState<PathNode[]>([]);
-  const [penPreview, setPenPreview] = useState<{ x: number; y: number } | null>(null);
+  const [penPreview, setPenPreview] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const [penDraggingHandle, setPenDraggingHandle] = useState(false);
 
   // Freehand pencil draft
@@ -1107,8 +1558,18 @@ function Illustrator() {
 
   function duplicateSelected() {
     if (!selectedShapes.length) return;
+    const groups = new Map(selectedShapes.map((s) => [s.groupId, uid()]));
     const copies = selectedShapes.map((s) =>
-      moveShape({ ...s, id: uid(), name: s.name + " copy" }, 24, 24),
+      moveShape(
+        {
+          ...s,
+          groupId: s.groupId ? groups.get(s.groupId) : undefined,
+          id: uid(),
+          name: s.name + " copy",
+        },
+        24,
+        24,
+      ),
     );
     updateShapes((arr) => [...arr, ...copies]);
     setSelectedIds(copies.map((c) => c.id));
@@ -1260,7 +1721,9 @@ function Illustrator() {
         const dy =
           e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0;
         updateShapes((arr) =>
-          arr.map((s) => (selectedIds.includes(s.id) ? moveShape(s, dx, dy) : s)),
+          arr.map((s) =>
+            selectedIds.includes(s.id) ? moveShape(s, dx, dy) : s,
+          ),
         );
         return;
       }
@@ -1310,7 +1773,10 @@ function Illustrator() {
     const startY = e.clientY;
     const orig = { ...pan };
     const move = (ev: PointerEvent) => {
-      setPan({ x: orig.x + (ev.clientX - startX), y: orig.y + (ev.clientY - startY) });
+      setPan({
+        x: orig.x + (ev.clientX - startX),
+        y: orig.y + (ev.clientY - startY),
+      });
     };
     const done = () => {
       window.removeEventListener("pointermove", move);
@@ -1496,8 +1962,14 @@ function Illustrator() {
         fill: activeFill,
         gradientEnd: "#6366f1",
         gradientAngle: 45,
-        stroke: tool === "line" ? (activeStroke === "none" ? activeFill : activeStroke) : activeStroke,
-        strokeWidth: tool === "line" ? Math.max(3, activeStrokeW) : activeStrokeW,
+        stroke:
+          tool === "line"
+            ? activeStroke === "none"
+              ? activeFill
+              : activeStroke
+            : activeStroke,
+        strokeWidth:
+          tool === "line" ? Math.max(3, activeStrokeW) : activeStrokeW,
         strokeDash: "",
         strokeCap: "round",
         opacity: 1,
@@ -1572,7 +2044,9 @@ function Illustrator() {
         };
         setMarquee(null);
         if (box.w > 4 || box.h > 4) {
-          const vis = new Set(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+          const vis = new Set(
+            doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id),
+          );
           const hits = doc.shapes
             .filter((s) => {
               if (!s.visible || s.locked || !vis.has(s.layerId)) return false;
@@ -1594,7 +2068,8 @@ function Illustrator() {
   }
 
   function onShapePointerDown(e: React.PointerEvent, s: VectorShape) {
-    if (spaceDown || tool === "hand" || tool === "pen" || tool === "pencil") return;
+    if (spaceDown || tool === "hand" || tool === "pen" || tool === "pencil")
+      return;
     if (tool === "eyedropper") {
       e.stopPropagation();
       if (s.fillType !== "none") setActiveFill(s.fill);
@@ -1617,16 +2092,17 @@ function Illustrator() {
     if (s.locked || layer?.locked) return;
     e.stopPropagation();
 
-    const groupMembers = s.groupId
-      ? doc.shapes.filter((x) => x.groupId === s.groupId).map((x) => x.id)
-      : [s.id];
+    const groupMembers =
+      s.groupId && !e.altKey
+        ? doc.shapes.filter((x) => x.groupId === s.groupId).map((x) => x.id)
+        : [s.id];
 
     let nextSel: string[];
     if (e.shiftKey) {
       nextSel = selectedIds.includes(s.id)
         ? selectedIds.filter((id) => !groupMembers.includes(id))
         : Array.from(new Set([...selectedIds, ...groupMembers]));
-    } else if (selectedIds.includes(s.id)) {
+    } else if (!e.altKey && selectedIds.includes(s.id)) {
       nextSel = selectedIds;
     } else {
       nextSel = groupMembers;
@@ -1641,8 +2117,29 @@ function Illustrator() {
     let first = true;
     const move = (ev: PointerEvent) => {
       const cur = clientToWorld(ev.clientX, ev.clientY);
-      const dx = snapVal(cur.x - startPt.x);
-      const dy = snapVal(cur.y - startPt.y);
+      function snap(axis: "x" | "y", delta: number) {
+        if (!doc.artboard.snap || ev.altKey) return delta;
+        const size = axis === "x" ? "w" : "h",
+          b = shapeBounds(s);
+        let best = 6 / zoom,
+          adjust = 0;
+        for (const other of snapshot) {
+          if (nextSel.includes(other.id) || !other.visible) continue;
+          const r = shapeBounds(other);
+          for (const v of [0, 0.5, 1])
+            for (const k of [0, 0.5, 1]) {
+              const distance =
+                r[axis] + v * r[size] - b[axis] - k * b[size] - delta;
+              if (Math.abs(distance) < best) {
+                best = Math.abs(distance);
+                adjust = distance;
+              }
+            }
+        }
+        return best < 6 / zoom ? delta + adjust : snapVal(delta);
+      }
+      const dx = snap("x", cur.x - startPt.x),
+        dy = snap("y", cur.y - startPt.y);
       if (first && Math.abs(dx) + Math.abs(dy) < 1.5) return;
       updateShapes(
         () =>
@@ -1719,11 +2216,15 @@ function Illustrator() {
     let first = true;
     const move = (ev: PointerEvent) => {
       const cur = clientToWorld(ev.clientX, ev.clientY);
-      let deg = Math.round((Math.atan2(cur.y - cy, cur.x - cx) * 180) / Math.PI + 90);
+      let deg = Math.round(
+        (Math.atan2(cur.y - cy, cur.x - cx) * 180) / Math.PI + 90,
+      );
       if (ev.shiftKey) deg = Math.round(deg / 15) * 15;
       updateShapes(
         (arr) =>
-          arr.map((sh) => (sh.id === s.id ? { ...sh, rotation: (deg + 360) % 360 } : sh)),
+          arr.map((sh) =>
+            sh.id === s.id ? { ...sh, rotation: (deg + 360) % 360 } : sh,
+          ),
         first,
       );
       first = false;
@@ -1743,14 +2244,16 @@ function Illustrator() {
     part: "anchor" | "in" | "out",
   ) {
     e.stopPropagation();
-    const startPt = clientToWorld(e.clientX, e.clientY);
+    const pt = clientToWorld(e.clientX, e.clientY),
+      startPt = rotatePoint(pt.x, pt.y, s);
     const origNodes = s.nodes || [];
     const origNode = origNodes[nodeIdx];
     let first = true;
     const move = (ev: PointerEvent) => {
       const cur = clientToWorld(ev.clientX, ev.clientY);
-      const nx = snapVal(cur.x);
-      const ny = snapVal(cur.y);
+      const local = rotatePoint(cur.x, cur.y, s),
+        nx = snapVal(local.x),
+        ny = snapVal(local.y);
       const dx = nx - startPt.x;
       const dy = ny - startPt.y;
       updateShapes(
@@ -1764,10 +2267,18 @@ function Illustrator() {
                   ...n,
                   x: origNode.x + dx,
                   y: origNode.y + dy,
-                  ...(origNode.inX !== undefined ? { inX: origNode.inX + dx } : {}),
-                  ...(origNode.inY !== undefined ? { inY: origNode.inY + dy } : {}),
-                  ...(origNode.outX !== undefined ? { outX: origNode.outX + dx } : {}),
-                  ...(origNode.outY !== undefined ? { outY: origNode.outY + dy } : {}),
+                  ...(origNode.inX !== undefined
+                    ? { inX: origNode.inX + dx }
+                    : {}),
+                  ...(origNode.inY !== undefined
+                    ? { inY: origNode.inY + dy }
+                    : {}),
+                  ...(origNode.outX !== undefined
+                    ? { outX: origNode.outX + dx }
+                    : {}),
+                  ...(origNode.outY !== undefined
+                    ? { outY: origNode.outY + dy }
+                    : {}),
                 };
               }
               if (part === "in") {
@@ -1803,18 +2314,78 @@ function Illustrator() {
     window.addEventListener("pointerup", done);
   }
 
-  const tools: { id: ToolId; key: string; label: string; Glyph: typeof MousePointer2 }[] = [
-    { id: "select", key: "V", label: t("选择工具 (V)", "Selection Tool (V)"), Glyph: MousePointer2 },
-    { id: "direct", key: "A", label: t("直接选择 / 锚点 (A)", "Direct Selection / Anchor (A)"), Glyph: MousePointerClick },
-    { id: "pen", key: "P", label: t("钢笔工具 (P)", "Bezier Pen Tool (P)"), Glyph: PenTool },
-    { id: "pencil", key: "N", label: t("铅笔手绘 (N)", "Pencil Freehand (N)"), Glyph: Pencil },
-    { id: "rect", key: "M", label: t("矩形工具 (M)", "Rectangle Tool (M)"), Glyph: Square },
-    { id: "ellipse", key: "L", label: t("椭圆工具 (L)", "Ellipse Tool (L)"), Glyph: Circle },
-    { id: "polygon", key: "S", label: t("多边形 / 星形 (S)", "Polygon & Star (S)"), Glyph: Pentagon },
-    { id: "line", key: "\\", label: t("直线段 (\\)", "Line Segment (\\)"), Glyph: Minus },
-    { id: "text", key: "T", label: t("文字工具 (T)", "Type Tool (T)"), Glyph: Type },
-    { id: "eyedropper", key: "I", label: t("吸管工具 (I)", "Eyedropper (I)"), Glyph: Pipette },
-    { id: "hand", key: "H", label: t("抓手平移 (H / Space)", "Hand / Pan (H / Space)"), Glyph: Hand },
+  const tools: {
+    id: ToolId;
+    key: string;
+    label: string;
+    Glyph: typeof MousePointer2;
+  }[] = [
+    {
+      id: "select",
+      key: "V",
+      label: t("选择工具 (V)", "Selection Tool (V)"),
+      Glyph: MousePointer2,
+    },
+    {
+      id: "direct",
+      key: "A",
+      label: t("直接选择 / 锚点 (A)", "Direct Selection / Anchor (A)"),
+      Glyph: MousePointerClick,
+    },
+    {
+      id: "pen",
+      key: "P",
+      label: t("钢笔工具 (P)", "Bezier Pen Tool (P)"),
+      Glyph: PenTool,
+    },
+    {
+      id: "pencil",
+      key: "N",
+      label: t("铅笔手绘 (N)", "Pencil Freehand (N)"),
+      Glyph: Pencil,
+    },
+    {
+      id: "rect",
+      key: "M",
+      label: t("矩形工具 (M)", "Rectangle Tool (M)"),
+      Glyph: Square,
+    },
+    {
+      id: "ellipse",
+      key: "L",
+      label: t("椭圆工具 (L)", "Ellipse Tool (L)"),
+      Glyph: Circle,
+    },
+    {
+      id: "polygon",
+      key: "S",
+      label: t("多边形 / 星形 (S)", "Polygon & Star (S)"),
+      Glyph: Pentagon,
+    },
+    {
+      id: "line",
+      key: "\\",
+      label: t("直线段 (\\)", "Line Segment (\\)"),
+      Glyph: Minus,
+    },
+    {
+      id: "text",
+      key: "T",
+      label: t("文字工具 (T)", "Type Tool (T)"),
+      Glyph: Type,
+    },
+    {
+      id: "eyedropper",
+      key: "I",
+      label: t("吸管工具 (I)", "Eyedropper (I)"),
+      Glyph: Pipette,
+    },
+    {
+      id: "hand",
+      key: "H",
+      label: t("抓手平移 (H / Space)", "Hand / Pan (H / Space)"),
+      Glyph: Hand,
+    },
   ];
 
   const visibleLayerSet = useMemo(
@@ -1825,9 +2396,155 @@ function Illustrator() {
   // Rulers tick generation
   const tickStep = zoom < 0.35 ? 200 : zoom < 0.75 ? 100 : 50;
   const xTicks: number[] = [];
-  for (let v = -400; v <= doc.artboard.width + 600; v += tickStep) xTicks.push(v);
+  for (let v = -400; v <= doc.artboard.width + 600; v += tickStep)
+    xTicks.push(v);
   const yTicks: number[] = [];
-  for (let v = -400; v <= doc.artboard.height + 600; v += tickStep) yTicks.push(v);
+  for (let v = -400; v <= doc.artboard.height + 600; v += tickStep)
+    yTicks.push(v);
+
+  function spacing(gap: number, scale?: number) {
+    const sorted = selectedShapes
+      .map((s) => ({ s, b: shapeBounds(s) }))
+      .sort((a, b) => a.b.x - b.b.x);
+    if (!sorted.length) return;
+    let left = sorted[0].b.x;
+    const top = Math.min(...sorted.map((x) => x.b.y));
+    const updated = new Map<string, VectorShape>();
+    for (const { s, b } of sorted) {
+      if (scale) {
+        const x = left + (b.x - left) * scale,
+          y = top + (b.y - top) * scale;
+        updated.set(
+          s.id,
+          scaleShapeToBounds(s, b, { x, y, w: b.w * scale, h: b.h * scale }),
+        );
+      } else {
+        updated.set(s.id, moveShape(s, left - b.x, 0));
+        left += b.w + gap;
+      }
+    }
+    updateShapes((arr) => arr.map((s) => updated.get(s.id) || s));
+  }
+  const disk = useDisk(
+    doc,
+    doc.title + ".wai.json",
+    [".json", ".svg"],
+    async (d, name) => {
+      if (!/\.svg$/i.test(name))
+        return new Blob([JSON.stringify({ ...d, svgSource: undefined })], {
+          type: "application/json",
+        });
+      const patched = patchSVG(d);
+      if (patched) return new Blob([patched], { type: "image/svg+xml" });
+      if (
+        (d.svgSource ||
+          d.shapes.some((x) => !x.visible || x.sources) ||
+          d.layers.some((x) => !x.visible)) &&
+        !confirm(
+          t(
+            "保存 SVG 将重建可见图形。未支持的对象、隐藏图层和复合形状源可能丢失。继续？",
+            "Rebuild the visible SVG? Unsupported objects, hidden layers and operands may be lost.",
+          ),
+        )
+      )
+        throw new DOMException("Cancelled", "AbortError");
+      return new Blob([buildStandaloneSvg(d)], { type: "image/svg+xml" });
+    },
+  );
+  async function openArt(file: File, target?: Target) {
+    const txt = await file.text(),
+      art: VectorDoc = /\.svg$/i.test(file.name)
+        ? importSvgText(txt, file.name.replace(/\.svg$/i, ""))
+        : JSON.parse(txt);
+    if (
+      !art?.artboard ||
+      !Array.isArray(art.shapes) ||
+      !Array.isArray(art.layers) ||
+      !art.layers.length ||
+      !Number.isFinite(art.artboard.width) ||
+      !Number.isFinite(art.artboard.height)
+    )
+      throw Error(t("无效的矢量工程", "Invalid artwork"));
+    if (/\.svg$/i.test(file.name))
+      art.svgSource = {
+        text: txt,
+        shapes: art.shapes,
+        board: JSON.stringify(art.artboard),
+        layers: JSON.stringify(art.layers),
+      };
+    else delete art.svgSource;
+    if (!disk.bind(art, target, file)) throw Error("Saving");
+    h.replace(art);
+    setActiveLayerId(art.layers[0].id);
+    setSelectedIds([]);
+  }
+  function combine(mode: string) {
+    if (selectedShapes.length !== 2) throw Error("Select two objects");
+    const result = booleanShape(selectedShapes[0], selectedShapes[1], mode);
+    updateShapes((arr) =>
+      arr.flatMap((s) =>
+        s === selectedShapes[0] ? [result] : s === selectedShapes[1] ? [] : [s],
+      ),
+    );
+    setSelectedIds([result.id]);
+  }
+  function requireShape(id: unknown) {
+    const s = doc.shapes.find((s) => s.id === id);
+    if (!s || s.locked || doc.layers.find((x) => x.id === s.layerId)?.locked)
+      throw Error("Unknown or locked shape");
+    return s;
+  }
+  useStudio("illustrator", {
+    key: h.instance,
+    version: doc,
+    ready: h.ready,
+    save: disk.agentSave,
+    read: () => ({
+      title: doc.title,
+      artboard: doc.artboard,
+      layers: doc.layers,
+      shapes: doc.shapes.map(({ sources, ...shape }) => shape),
+      selectedIds,
+      disk: disk.statusKey,
+    }),
+    commands: {
+      openFile: openAction(disk, openArt),
+      select: action(
+        "ids: array of shape IDs",
+        (a) => {
+          if (!Array.isArray(a.ids)) throw Error("Expected ids");
+          setSelectedIds(a.ids.map((id) => requireShape(id).id));
+        },
+        "view",
+      ),
+      patch: action(
+        "id, optional fill (#rrggbb), dx, dy, rotation, rx or SVG path d",
+        (a) => {
+          const shape = requireShape(a.id);
+          let next = moveShape(shape, num(a.dx ?? 0), num(a.dy ?? 0));
+          if (a.fill !== undefined)
+            next = { ...next, fill: colour(a.fill), fillType: "solid" };
+          if (a.rotation !== undefined) next.rotation = num(a.rotation);
+          if (a.rx !== undefined) next.rx = num(a.rx, 0);
+          if (a.d !== undefined)
+            next = { ...next, kind: "path", ...subPaths(str(a.d)) };
+          updateShapes((arr) => arr.map((v) => (v === shape ? next : v)));
+          setSelectedIds([shape.id]);
+        },
+      ),
+      group: action("Group selected shapes", groupSelected),
+      boolean: action(
+        "mode: unite, subtract, intersect or exclude for selection",
+        (a) => combine(str(a.mode)),
+      ),
+      svg: action(
+        "Get visible SVG source",
+        () => buildStandaloneSvg(doc),
+        "view",
+      ),
+      undo: action("Undo", h.undo),
+    },
+  });
 
   if (!h.ready) return null;
 
@@ -1849,27 +2566,19 @@ function Illustrator() {
                     ),
                   )
                 ) {
-                  h.replace(emptyDoc());
+                  if (disk.bind()) h.replace(emptyDoc());
                   setSelectedIds([]);
                 }
               }}
-              open={async (file) => {
-                const txt = await file.text();
-                if (file.name.endsWith(".svg")) {
-                  h.replace(importSvgText(txt, file.name.replace(/\.svg$/i, "")));
-                } else {
-                  const parsed = JSON.parse(txt) as VectorDoc;
-                  if (!parsed?.artboard || !Array.isArray(parsed.shapes))
-                    throw Error(t("无效的矢量工程文件", "Invalid vector project file"));
-                  h.replace(parsed);
-                }
-                setSelectedIds([]);
-                notice(t("已打开 ", "Opened ") + file.name);
-              }}
+              open={openArt}
+              pick={() => disk.pick(openArt)}
+              pickNative={
+                disk.pickNative ? () => disk.pickNative!(openArt) : undefined
+              }
               extra={
                 <button
                   onClick={() => {
-                    h.replace(sampleDoc());
+                    if (disk.bind()) h.replace(sampleDoc());
                     setSelectedIds([]);
                   }}
                 >
@@ -1877,12 +2586,74 @@ function Illustrator() {
                 </button>
               }
             />
+            <button
+              onClick={() => void disk.save()}
+              title={disk.filename || "Ctrl+S"}
+            >
+              {t("保存", "Save")} · {disk.status}
+            </button>
             <History history={h} />
+            {selectedShapes.length >= 2 && (
+              <>
+                <button
+                  onClick={() => {
+                    const gap = prompt(
+                      t("水平间距（px）", "Horizontal gap (px)"),
+                      "12",
+                    );
+                    if (gap && Number.isFinite(+gap)) spacing(+gap);
+                  }}
+                >
+                  {t("间距", "Spacing")}
+                </button>
+                <button
+                  onClick={() => {
+                    const scale = prompt(t("缩放百分比", "Scale (%)"), "50");
+                    if (scale && Number(scale) > 0 && Number(scale) < 1000)
+                      spacing(0, +scale / 100);
+                  }}
+                >
+                  {t("缩放", "Scale")}
+                </button>
+              </>
+            )}
+            {selectedShapes.length === 2 &&
+              ["unite", "subtract", "intersect", "exclude"].map((op, i) => (
+                <button
+                  key={op}
+                  onClick={() => {
+                    try {
+                      combine(op);
+                    } catch (e) {
+                      notice(String(e));
+                    }
+                  }}
+                >
+                  {t(["合并", "挖孔", "相交", "排除"][i], op)}
+                </button>
+              ))}
+            {primary?.sources && (
+              <button
+                onClick={() =>
+                  updateShapes((arr) =>
+                    arr.flatMap((v) =>
+                      v === primary ? primary.sources! : [v],
+                    ),
+                  )
+                }
+              >
+                {t("释放复合路径", "Release compound")}
+              </button>
+            )}
           </>
         }
       >
         <Icon
-          label={light ? t("切换深色工作区", "Dark Workspace") : t("切换浅色工作区", "Light Workspace")}
+          label={
+            light
+              ? t("切换深色工作区", "Dark Workspace")
+              : t("切换浅色工作区", "Light Workspace")
+          }
           onClick={() => setLight((v) => !v)}
         >
           {light ? <Moon /> : <Sun />}
@@ -1992,14 +2763,21 @@ function Illustrator() {
         </Icon>
         <button
           type="button"
-          disabled={!primary || primary.kind === "path" || primary.kind === "text"}
+          disabled={
+            !primary || primary.kind === "path" || primary.kind === "text"
+          }
           onClick={() => {
             if (!primary) return;
             updateShapes((arr) =>
               arr.map((s) => (s.id === primary.id ? convertToPath(s) : s)),
             );
             setTool("direct");
-            notice(t("已转为贝塞尔路径，可拖动锚点编辑", "Converted to editable Bezier path"));
+            notice(
+              t(
+                "已转为贝塞尔路径，可拖动锚点编辑",
+                "Converted to editable Bezier path",
+              ),
+            );
           }}
         >
           <Spline />
@@ -2099,7 +2877,10 @@ function Illustrator() {
             <button
               type="button"
               className="aiSwapBtn"
-              title={t("互换填充与描边 (Shift+X)", "Swap Fill & Stroke (Shift+X)")}
+              title={t(
+                "互换填充与描边 (Shift+X)",
+                "Swap Fill & Stroke (Shift+X)",
+              )}
               onClick={() => {
                 const f = primary?.fill ?? activeFill;
                 const st = primary?.stroke ?? activeStroke;
@@ -2153,9 +2934,14 @@ function Illustrator() {
               cursor:
                 spaceDown || tool === "hand"
                   ? "grab"
-                  : ["pen", "pencil", "rect", "ellipse", "polygon", "line"].includes(
-                        tool,
-                      )
+                  : [
+                        "pen",
+                        "pencil",
+                        "rect",
+                        "ellipse",
+                        "polygon",
+                        "line",
+                      ].includes(tool)
                     ? "crosshair"
                     : tool === "text"
                       ? "text"
@@ -2258,14 +3044,19 @@ function Illustrator() {
                   y={0}
                   width={doc.artboard.width}
                   height={doc.artboard.height}
-                  fill={doc.artboard.transparent ? "url(#aiChecker)" : doc.artboard.bg}
+                  fill={
+                    doc.artboard.transparent
+                      ? "url(#aiChecker)"
+                      : doc.artboard.bg
+                  }
                   stroke="rgba(255,255,255,0.14)"
                   strokeWidth={1 / zoom}
                 />
 
                 {/* Vector Shapes */}
                 {doc.shapes.map((s) => {
-                  if (!s.visible || !visibleLayerSet.has(s.layerId)) return null;
+                  if (!s.visible || !visibleLayerSet.has(s.layerId))
+                    return null;
                   const fillVal =
                     s.fillType === "none"
                       ? "none"
@@ -2297,7 +3088,10 @@ function Illustrator() {
                     onDoubleClick: (e: React.MouseEvent) => {
                       if (s.kind === "text") {
                         e.stopPropagation();
-                        const next = prompt(t("编辑文字", "Edit text"), s.text || "");
+                        const next = prompt(
+                          t("编辑文字", "Edit text"),
+                          s.text || "",
+                        );
                         if (next !== null)
                           updateShapes((arr) =>
                             arr.map((sh) =>
@@ -2360,13 +3154,7 @@ function Illustrator() {
                     );
                   }
                   if (s.kind === "path" && s.nodes?.length) {
-                    return (
-                      <path
-                        key={s.id}
-                        d={nodesToPathD(s.nodes, s.closed)}
-                        {...commonProps}
-                      />
-                    );
+                    return <path key={s.id} d={pathOf(s)} {...commonProps} />;
                   }
                   if (s.kind === "text") {
                     return (
@@ -2414,9 +3202,24 @@ function Illustrator() {
                       { id: "nw", x: b.x, y: b.y, cur: "nwse-resize" },
                       { id: "n", x: b.x + b.w / 2, y: b.y, cur: "ns-resize" },
                       { id: "ne", x: b.x + b.w, y: b.y, cur: "nesw-resize" },
-                      { id: "e", x: b.x + b.w, y: b.y + b.h / 2, cur: "ew-resize" },
-                      { id: "se", x: b.x + b.w, y: b.y + b.h, cur: "nwse-resize" },
-                      { id: "s", x: b.x + b.w / 2, y: b.y + b.h, cur: "ns-resize" },
+                      {
+                        id: "e",
+                        x: b.x + b.w,
+                        y: b.y + b.h / 2,
+                        cur: "ew-resize",
+                      },
+                      {
+                        id: "se",
+                        x: b.x + b.w,
+                        y: b.y + b.h,
+                        cur: "nwse-resize",
+                      },
+                      {
+                        id: "s",
+                        x: b.x + b.w / 2,
+                        y: b.y + b.h,
+                        cur: "ns-resize",
+                      },
                       { id: "sw", x: b.x, y: b.y + b.h, cur: "nesw-resize" },
                       { id: "w", x: b.x, y: b.y + b.h / 2, cur: "ew-resize" },
                     ];
@@ -2425,7 +3228,11 @@ function Illustrator() {
                     return (
                       <g
                         key={"sel-" + s.id}
-                        transform={s.rotation ? `rotate(${s.rotation} ${cx} ${cy})` : undefined}
+                        transform={
+                          s.rotation
+                            ? `rotate(${s.rotation} ${cx} ${cy})`
+                            : undefined
+                        }
                       >
                         <rect
                           x={b.x}
@@ -2468,7 +3275,9 @@ function Illustrator() {
                                 stroke="#38bdf8"
                                 strokeWidth={1.5 / zoom}
                                 style={{ cursor: hd.cur }}
-                                onPointerDown={(e) => startResizeHandle(e, s, hd.id)}
+                                onPointerDown={(e) =>
+                                  startResizeHandle(e, s, hd.id)
+                                }
                               />
                             ))}
                           </>
@@ -2482,9 +3291,9 @@ function Illustrator() {
                   primary &&
                   primary.kind === "path" &&
                   primary.nodes && (
-                    <g>
+                    <g transform={rotation(primary)}>
                       <path
-                        d={nodesToPathD(primary.nodes, primary.closed)}
+                        d={pathOf(primary)}
                         fill="none"
                         stroke="#38bdf8"
                         strokeWidth={1.2 / zoom}
@@ -2563,7 +3372,9 @@ function Illustrator() {
                   <g pointerEvents="none">
                     <path
                       d={nodesToPathD(
-                        penPreview ? [...penNodes, { x: penPreview.x, y: penPreview.y }] : penNodes,
+                        penPreview
+                          ? [...penNodes, { x: penPreview.x, y: penPreview.y }]
+                          : penNodes,
                         false,
                       )}
                       fill="none"
@@ -2834,7 +3645,10 @@ function Illustrator() {
                                 }
                               />
                             </label>
-                            <label className="line" style={{ alignSelf: "end" }}>
+                            <label
+                              className="line"
+                              style={{ alignSelf: "end" }}
+                            >
                               <input
                                 type="checkbox"
                                 checked={Boolean(primary.star)}
@@ -2907,7 +3721,9 @@ function Illustrator() {
                               max={320}
                               value={primary.fontSize || 36}
                               onChange={(e) =>
-                                patchSelected({ fontSize: Math.max(8, +e.target.value) })
+                                patchSelected({
+                                  fontSize: Math.max(8, +e.target.value),
+                                })
                               }
                             />
                           </label>
@@ -2919,7 +3735,9 @@ function Illustrator() {
                               max={60}
                               value={primary.letterSpacing || 0}
                               onChange={(e) =>
-                                patchSelected({ letterSpacing: +e.target.value })
+                                patchSelected({
+                                  letterSpacing: +e.target.value,
+                                })
                               }
                             />
                           </label>
@@ -2930,7 +3748,9 @@ function Illustrator() {
                             patchSelected({ fontFamily: e.target.value })
                           }
                         >
-                          <option value="system-ui, sans-serif">System Sans</option>
+                          <option value="system-ui, sans-serif">
+                            System Sans
+                          </option>
                           <option value="Georgia, serif">Georgia Serif</option>
                           <option value="'SFMono-Regular', Consolas, monospace">
                             Monospace
@@ -2991,7 +3811,9 @@ function Illustrator() {
                               title={t("渐变角度", "Gradient angle")}
                               value={primary.gradientAngle}
                               onChange={(e) =>
-                                patchSelected({ gradientAngle: +e.target.value })
+                                patchSelected({
+                                  gradientAngle: +e.target.value,
+                                })
                               }
                               style={{ width: 64 }}
                             />
@@ -3006,7 +3828,9 @@ function Illustrator() {
                         <input
                           type="color"
                           value={
-                            primary.stroke === "none" ? "#ffffff" : primary.stroke
+                            primary.stroke === "none"
+                              ? "#ffffff"
+                              : primary.stroke
                           }
                           onChange={(e) => {
                             setActiveStroke(e.target.value);
@@ -3045,7 +3869,9 @@ function Illustrator() {
                           <option value="">{t("实线", "Solid")}</option>
                           <option value="10 6">{t("虚线", "Dashed")}</option>
                           <option value="2 6">{t("点线", "Dotted")}</option>
-                          <option value="14 6 3 6">{t("点划线", "Dash-Dot")}</option>
+                          <option value="14 6 3 6">
+                            {t("点划线", "Dash-Dot")}
+                          </option>
                         </select>
                       </div>
                     </div>
@@ -3150,12 +3976,18 @@ function Illustrator() {
                           {layer.name} ({layerShapes.length})
                         </button>
                         <Icon
-                          label={layer.visible ? t("隐藏", "Hide") : t("显示", "Show")}
+                          label={
+                            layer.visible
+                              ? t("隐藏", "Hide")
+                              : t("显示", "Show")
+                          }
                           onClick={() =>
                             h.change({
                               ...doc,
                               layers: doc.layers.map((l) =>
-                                l.id === layer.id ? { ...l, visible: !l.visible } : l,
+                                l.id === layer.id
+                                  ? { ...l, visible: !l.visible }
+                                  : l,
                               ),
                             })
                           }
@@ -3163,12 +3995,18 @@ function Illustrator() {
                           {layer.visible ? <Eye /> : <EyeOff />}
                         </Icon>
                         <Icon
-                          label={layer.locked ? t("解锁", "Unlock") : t("锁定", "Lock")}
+                          label={
+                            layer.locked
+                              ? t("解锁", "Unlock")
+                              : t("锁定", "Lock")
+                          }
                           onClick={() =>
                             h.change({
                               ...doc,
                               layers: doc.layers.map((l) =>
-                                l.id === layer.id ? { ...l, locked: !l.locked } : l,
+                                l.id === layer.id
+                                  ? { ...l, locked: !l.locked }
+                                  : l,
                               ),
                             })
                           }
@@ -3193,7 +4031,11 @@ function Illustrator() {
                               {s.name}
                             </button>
                             <Icon
-                              label={s.visible ? t("隐藏", "Hide") : t("显示", "Show")}
+                              label={
+                                s.visible
+                                  ? t("隐藏", "Hide")
+                                  : t("显示", "Show")
+                              }
                               onClick={() =>
                                 updateShapes((arr) =>
                                   arr.map((x) =>
@@ -3207,11 +4049,17 @@ function Illustrator() {
                               {s.visible ? <Eye /> : <EyeOff />}
                             </Icon>
                             <Icon
-                              label={s.locked ? t("解锁", "Unlock") : t("锁定", "Lock")}
+                              label={
+                                s.locked
+                                  ? t("解锁", "Unlock")
+                                  : t("锁定", "Lock")
+                              }
                               onClick={() =>
                                 updateShapes((arr) =>
                                   arr.map((x) =>
-                                    x.id === s.id ? { ...x, locked: !x.locked } : x,
+                                    x.id === s.id
+                                      ? { ...x, locked: !x.locked }
+                                      : x,
                                   ),
                                 )
                               }
@@ -3323,7 +4171,9 @@ function Illustrator() {
                       })
                     }
                   />
-                  <span>{t("透明背景（棋盘格）", "Transparent Background")}</span>
+                  <span>
+                    {t("透明背景（棋盘格）", "Transparent Background")}
+                  </span>
                 </label>
                 <label>
                   {t("网格间距 (px)", "Grid Spacing (px)")}
@@ -3355,14 +4205,16 @@ function Illustrator() {
         </span>
         <span>·</span>
         <span className="mono">
-          X: {cursorPos.x}  Y: {cursorPos.y}
+          X: {cursorPos.x} Y: {cursorPos.y}
         </span>
         <span>·</span>
         <span>{h.status}</span>
         <span className="fill" />
         <Icon
           label={t("缩小", "Zoom Out")}
-          onClick={() => setZoom((z) => Math.max(0.1, Math.round((z / 1.2) * 100) / 100))}
+          onClick={() =>
+            setZoom((z) => Math.max(0.1, Math.round((z / 1.2) * 100) / 100))
+          }
         >
           <ZoomOut />
         </Icon>
@@ -3371,11 +4223,16 @@ function Illustrator() {
         </button>
         <Icon
           label={t("放大", "Zoom In")}
-          onClick={() => setZoom((z) => Math.min(8, Math.round(z * 1.2 * 100) / 100))}
+          onClick={() =>
+            setZoom((z) => Math.min(8, Math.round(z * 1.2 * 100) / 100))
+          }
         >
           <ZoomIn />
         </Icon>
-        <Icon label={t("适合窗口 (Ctrl+0)", "Fit Artboard (Ctrl+0)")} onClick={fitArtboard}>
+        <Icon
+          label={t("适合窗口 (Ctrl+0)", "Fit Artboard (Ctrl+0)")}
+          onClick={fitArtboard}
+        >
           <Maximize2 />
         </Icon>
       </footer>

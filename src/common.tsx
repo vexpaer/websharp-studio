@@ -1,3 +1,4 @@
+import {flushSync} from "react-dom";
 import {
   useState,
   useEffect,
@@ -258,6 +259,12 @@ export function mount(app: App, View: ComponentType) {
       [modal, settings] = useState(false),
       [busy, wait] = useState(false);
 
+    const previousSession = useRef<Session | undefined>(undefined);
+    useEffect(() => {
+      if (previousSession.current && previousSession.current !== rt)
+        window.dispatchEvent(new Event("studio-revoke"));
+      previousSession.current = rt;
+    }, [rt]);
     useEffect(() => {
       document.title = appLabel(app, lang) + " · Web#";
     }, [lang]);
@@ -461,6 +468,10 @@ export function Header({
           );
         })}
         <hr />
+        <button onClick={() => window.dispatchEvent(new Event("studio-pair"))}>
+          <Sparkles />
+          {t("连接到 Agent", "Pair with Agent")}
+        </button>
         <a href="index.html">
           <Globe color="currentColor" />
           {t("Studio 导航首页", "Studio Home")}
@@ -522,7 +533,14 @@ export function History({
   );
 }
 
-export function useProject<T>(key: string, initial: () => T) {
+export function useProject<T>(baseKey: string, initial: () => T) {
+  const [key] = useState(() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const slot = params.has("studioLaunch") ? uid() : params.get("draft");
+    return slot && /^[\da-f-]{36}$/i.test(slot)
+      ? baseKey + "." + slot
+      : baseKey;
+  });
   const { notice } = useApp();
   const { lang } = useLang();
   const [data, update] = useState<T>(initial),
@@ -530,6 +548,13 @@ export function useProject<T>(key: string, initial: () => T) {
     [statusKey, setStatusKey] = useState<
       "loading" | "saved" | "saving" | "failed"
     >("loading");
+  useEffect(() => {
+    if (!ready || key === baseKey) return;
+    try {
+      history.replaceState(null, "", "#draft=" + key.slice(baseKey.length + 1));
+    } catch {}
+  }, [key, ready, baseKey]);
+  const instance = useRef(uid());
   const prev = useRef<T[]>([]),
     next = useRef<T[]>([]),
     current = useRef(data),
@@ -583,7 +608,9 @@ export function useProject<T>(key: string, initial: () => T) {
       if (!dirty.current) return;
       dirty.current = false;
       void set(key, data)
-        .then(() => setStatusKey("saved"))
+        .then(() => {
+          if (current.current === data) setStatusKey("saved");
+        })
         .catch(() => setStatusKey("failed"));
     };
     const t = setTimeout(write, 360);
@@ -627,10 +654,12 @@ export function useProject<T>(key: string, initial: () => T) {
   return {
     data,
     change,
+    instance: instance.current,
     replace: (value: T) => {
+      instance.current = uid();
       prev.current = [];
       next.current = [];
-      apply(value);
+      flushSync(() => apply(value));
     },
     ready,
     status,

@@ -988,6 +988,14 @@ export function ApprovalCard({
   }, [onDecision]);
 
   const titleMap: Record<string, string> = {
+    studio_open: t("打开 Studio 标签页", "Open Studio tab"),
+    studio_attach: t("连接已有标签页", "Pair existing tab"),
+    studio_inspect: t("读取标签页内容及选区", "Read document and selection"),
+    studio_invoke:
+      t("执行 Studio 操作", "Run Studio command") +
+      " · " +
+      String(args.command || ""),
+    studio_save: t("保存当前文档到磁盘", "Save document to disk"),
     shell: t("确认执行 Shell 命令", "Confirm Shell Command"),
     edit: t("确认修改本地文件", "Confirm File Edit"),
     write: t("确认写入本地文件", "Confirm File Write"),
@@ -1061,10 +1069,15 @@ export function ApprovalCard({
 
       <p className="approvalNote">
         <Clock className="inlineIcon" />
-        {t(
-          `工作目录：${cwd || "默认"} · 工具输出将随本对话上下文发送给当前模型`,
-          `Working directory: ${cwd || "default"} · Tool output will be sent to the active model`,
-        )}
+        {name.startsWith("studio_")
+          ? t(
+              "文档和操作结果会发送给当前模型。可在目标页面暂停或接手。",
+              "Document content and results go to this model. Pause or take over in the app.",
+            )
+          : t(
+              `工作目录：${cwd || "默认"} · 工具输出将随本对话上下文发送给当前模型`,
+              `Working directory: ${cwd || "default"} · Tool output will be sent to the active model`,
+            )}
       </p>
 
       <div className="approvalActions">

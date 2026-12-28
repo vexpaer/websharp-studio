@@ -23,7 +23,7 @@ async function open(name) {
     errors.push(e.message);
   });
   p.on("dialog", (d) => d.accept());
-  if (name === "ppt")
+  if (["ppt","word","video"].includes(name))
     await p.addInitScript(() => {
       window.showOpenFilePicker = undefined;
       window.showSaveFilePicker = undefined;
@@ -171,7 +171,7 @@ async function video() {
   await click(p, "添加字幕");
   await p.getByLabel("字幕内容").fill("Subtitle test");
   await click(p, "文件");
-  const project = await download(p, "保存工程与素材", "demo.pfilm");
+  const project = await download(p, "工程另存为…", "demo.pfilm");
   await click(p, "文件");
   await click(p, "新建空白项目");
   await click(p, "文件");
@@ -191,6 +191,7 @@ async function video() {
     await click(p, "文件");
     await click(p, "新建空白项目");
     await upload(p, "导入素材", resolve(dir, "fixture.webm"));
+    await p.locator(".assets button").first().click();
     await click(p, "导出");
     const result = await download(p, "开始导出", "edited-video.bin");
     assert(readFileSync(result).length > 5000);

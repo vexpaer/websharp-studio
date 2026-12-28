@@ -1,3 +1,5 @@
+import {useStudio,client,action,str,closePeers} from "./studioBridge";
+import {keys} from "idb-keyval";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { probe, type ProbeResult } from "@websharp/sdk";
@@ -317,7 +319,7 @@ function StudioPortal() {
         app.catEn,
         app.descZh,
         app.descEn,
-        app.keywords,
+        app.catZh,app.catEn,app.nativeZh,app.nativeEn,app.browserZh,app.browserEn,app.keywords,
       ]
         .join(" ")
         .toLowerCase();
@@ -336,7 +338,7 @@ function StudioPortal() {
         app.nameEn,
         app.descZh,
         app.descEn,
-        app.keywords,
+        app.catZh,app.catEn,app.nativeZh,app.nativeEn,app.browserZh,app.browserEn,app.keywords,
       ]
         .join(" ")
         .toLowerCase();
@@ -359,6 +361,115 @@ function StudioPortal() {
   ];
 
   const runtimeOnline = !!runtimeProbe?.available;
+  const [drafts, setDrafts] = useState<string[]>([]);
+  useEffect(() => {
+    const refresh = () =>
+      void keys()
+        .then((keys) => setDrafts(keys.map(String)))
+        .catch(() => {});
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+  const [opening, setOpening] = useState(false);
+  async function launchFile() {
+    if (opening) return;
+    setOpening(true);
+    try {
+      const picker = (
+        window as Window & {
+          showOpenFilePicker?: () => Promise<FileSystemFileHandle[]>;
+        }
+      ).showOpenFilePicker;
+      const handle = picker ? (await picker())[0] : undefined;
+      const file = handle
+        ? await handle.getFile()
+        : await new Promise<File | undefined>((resolve) => {
+            const el = document.createElement("input");
+            el.type = "file";
+            el.onchange = () => resolve(el.files?.[0]);
+            el.oncancel = () => resolve(undefined);
+            el.click();
+          });
+      if (!file) return;
+      const name = file.name.toLowerCase();
+      let app = /\.pptx$/.test(name)
+        ? "ppt"
+        : /\.(txt|docx|html?)$/.test(name)
+          ? "word"
+          : /\.(svg|wai\.json)$/.test(name)
+            ? "illustrator"
+            : /\.pfilm$/.test(name)
+              ? "video"
+              : "code";
+      if (
+        app === "code" &&
+        name.endsWith(".json") &&
+        file.size < 16 * 1024 * 1024
+      )
+        try {
+          const o = JSON.parse(await file.text());
+          if (o.items && o.folders) app = "prompts";
+          else if (o.artboard && o.shapes) app = "illustrator";
+        } catch {}
+      const { target } = (await client("studio_open", { app })) as {
+        target: unknown;
+      };
+      try {
+        await client("studio_invoke", {
+          target,
+          command: "openFile",
+          input: { file, handle },
+        });
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name === "DataCloneError"))
+          throw e;
+        await client("studio_invoke", {
+          target,
+          command: "openFile",
+          input: { file },
+        });
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        alert(String(e));
+    } finally {
+      setOpening(false);
+      closePeers();
+    }
+  }
+  useStudio("index", {
+    key: "portal",
+    version: query,
+    read: () => ({
+      apps: filteredApps.map((a) => ({
+        id: a.id,
+        name: a.nameEn,
+        file: a.file,
+      })),
+      runtime: runtimeProbe?.runtimeVersion,
+      localAccess: runtimeProbe?.localAccess,
+    }),
+    commands: {
+      search: action(
+        "query: filter Studio apps",
+        (a) => {
+          setQuery(str(a.query));
+          setCategory("all");
+        },
+        "view",
+      ),
+      launch: action(
+        "id: launch registered Studio page. Use studio_open for direct control.",
+        (a) => {
+          const app = STUDIO_APPS.find((x) => x.id === a.id);
+          if (!app || !window.open(app.file, "_blank"))
+            throw Error("Cannot launch");
+        },
+        "disk",
+      ),
+    },
+  });
 
   return (
     <>
@@ -407,6 +518,11 @@ function StudioPortal() {
                 .catch(() => {});
             }}
           >
+            {runtimeProbe?.runtimeVersion && (
+              <small>
+                v{runtimeProbe.runtimeVersion} · {runtimeProbe.mode}
+              </small>
+            )}
             <span className={"ntStatusDot" + (runtimeOnline ? " ok" : "")} />
             <span className="ntHideSm">
               {runtimeOnline
@@ -414,7 +530,10 @@ function StudioPortal() {
                     `Web# 就绪 · ${runtimeProbe?.localAccess === "global" ? "全局" : runtimeProbe?.localAccess === "none" ? "禁止访问" : "沙箱"}`,
                     `Web# Ready · ${runtimeProbe?.localAccess === "global" ? "Global" : runtimeProbe?.localAccess === "none" ? "No access" : "Sandbox"}`,
                   )
-                : t("浏览器模式", "Browser Mode")}
+                : runtimeProbe?.extensionInstalled &&
+                    !runtimeProbe.hostConnected
+                  ? t("运行时未连接", "Runtime offline")
+                  : t("浏览器模式", "Browser Mode")}
             </span>
           </button>
 
@@ -511,8 +630,20 @@ function StudioPortal() {
             stroke="currentColor"
             strokeWidth="0.9"
           />
-          <circle cx="1180" cy="48" r="72" stroke="currentColor" strokeWidth="0.9" />
-          <circle cx="1180" cy="48" r="118" stroke="currentColor" strokeWidth="0.7" />
+          <circle
+            cx="1180"
+            cy="48"
+            r="72"
+            stroke="currentColor"
+            strokeWidth="0.9"
+          />
+          <circle
+            cx="1180"
+            cy="48"
+            r="118"
+            stroke="currentColor"
+            strokeWidth="0.7"
+          />
         </svg>
       </div>
 
@@ -533,7 +664,10 @@ function StudioPortal() {
         </section>
 
         {/* Signature Notion Callout Block */}
-        <section className="ntCallout" aria-label={t("快速开始", "Getting started")}>
+        <section
+          className="ntCallout"
+          aria-label={t("快速开始", "Getting started")}
+        >
           <div className="ntCalloutBody">
             <Info className="ntCalloutIcon" />
             <div className="ntCalloutText">
@@ -562,7 +696,66 @@ function StudioPortal() {
             </div>
           </div>
 
-          <div className="ntCalloutActions">
+          <div className="ntCalloutActions" style={{ flexWrap: "wrap" }}>
+            <button
+              disabled={opening}
+              className="ntActionBtn primary"
+              onClick={() => void launchFile()}
+            >
+              {opening
+                ? t("请在新标签页继续", "Continue in the new tab")
+                : t("打开本地文件…", "Open local file…")}
+            </button>
+            <button
+              className="ntActionBtn"
+              onClick={() => window.dispatchEvent(new Event("studio-pair"))}
+            >
+              {t("连接 Agent", "Pair Agent")}
+            </button>
+            {drafts
+              .slice()
+              .reverse()
+              .flatMap((key) => {
+                const slot = key.split(".")[3];
+                const a = STUDIO_APPS.find(
+                  (a) =>
+                    key === "studio." + a.id + ".1" + (slot ? "." + slot : ""),
+                );
+                return a
+                  ? [
+                      <a
+                        key={key}
+                        href={a.file + (slot ? "#draft=" + slot : "")}
+                        className="ntActionBtn"
+                      >
+                        {t("恢复草稿", "Resume")} · {a.nameEn}{" "}
+                        {slot?.slice(0, 4)}
+                      </a>,
+                    ]
+                  : [];
+              })
+              .slice(0, 5)}
+            {location.protocol !== "file:" && (
+              <select
+                className="ntActionBtn"
+                aria-label="Download HTML"
+                value=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const a = document.createElement("a");
+                  a.href = e.target.value;
+                  a.download = e.target.value;
+                  a.click();
+                }}
+              >
+                <option value="">{t("单独下载 HTML", "Download HTML")}</option>
+                {STUDIO_APPS.map((a) => (
+                  <option key={a.id} value={a.file}>
+                    {a.nameEn}
+                  </option>
+                ))}
+              </select>
+            )}
             <a
               id="portal-try-quest"
               className="ntActionBtn primary"
@@ -573,6 +766,9 @@ function StudioPortal() {
             </a>
             <a
               id="portal-download-zip"
+              style={
+                location.protocol === "file:" ? { display: "none" } : undefined
+              }
               className="ntActionBtn"
               href="WebSharp-Studio.zip"
               download="WebSharp-Studio.zip"
@@ -604,13 +800,19 @@ function StudioPortal() {
 
           <div className="ntDbToolbar">
             <div className="ntDbLeft">
-              <div className="ntViewTabs" role="tablist" aria-label={t("视图切换", "View switcher")}>
+              <div
+                className="ntViewTabs"
+                role="tablist"
+                aria-label={t("视图切换", "View switcher")}
+              >
                 <button
                   id="view-tab-gallery"
                   type="button"
                   role="tab"
                   aria-selected={view === "gallery"}
-                  className={"ntViewTab" + (view === "gallery" ? " active" : "")}
+                  className={
+                    "ntViewTab" + (view === "gallery" ? " active" : "")
+                  }
                   onClick={() => setView("gallery")}
                 >
                   <LayoutGrid />
@@ -631,7 +833,11 @@ function StudioPortal() {
 
               <span className="ntDividerV" aria-hidden="true" />
 
-              <div className="ntFilterRow" role="group" aria-label={t("按分类筛选", "Filter by category")}>
+              <div
+                className="ntFilterRow"
+                role="group"
+                aria-label={t("按分类筛选", "Filter by category")}
+              >
                 {categories.map((cat) => (
                   <button
                     key={cat.id}
@@ -663,7 +869,10 @@ function StudioPortal() {
 
           {filteredApps.length === 0 ? (
             <div className="ntEmpty">
-              {t("没有匹配的应用，试试清空筛选关键词。", "No matching applications. Try clearing the filter.")}
+              {t(
+                "没有匹配的应用，试试清空筛选关键词。",
+                "No matching applications. Try clearing the filter.",
+              )}
             </div>
           ) : view === "gallery" ? (
             <div className="ntGallery" data-testid="portal-gallery">
@@ -759,7 +968,10 @@ function StudioPortal() {
         </section>
 
         {/* Notion Toggle Disclosure Blocks */}
-        <section className="ntToggles" aria-label={t("文档与说明", "Notes & Documentation")}>
+        <section
+          className="ntToggles"
+          aria-label={t("文档与说明", "Notes & Documentation")}
+        >
           <h2 className="ntSectionHeading">{t("使用说明", "Notes")}</h2>
 
           <details className="ntToggle" open>
@@ -799,10 +1011,7 @@ function StudioPortal() {
             </summary>
             <div className="ntToggleBody">
               <p>
-                {t(
-                  "安装 ",
-                  "Install ",
-                )}
+                {t("安装 ", "Install ")}
                 <a
                   href="https://github.com/vexpaer/WebSharp"
                   target="_blank"
@@ -890,7 +1099,13 @@ function StudioPortal() {
             </a>
             <a href="quest.html">{t("权限试炼", "Permission Quest")}</a>
             <a href="privacy.html">{t("隐私政策", "Privacy")}</a>
-            <a href="WebSharp-Studio.zip" download="WebSharp-Studio.zip">
+            <a
+              style={
+                location.protocol === "file:" ? { display: "none" } : undefined
+              }
+              href="WebSharp-Studio.zip"
+              download="WebSharp-Studio.zip"
+            >
               WebSharp-Studio.zip
             </a>
           </div>
@@ -966,7 +1181,9 @@ function StudioPortal() {
                     <a
                       key={app.id}
                       href={app.file}
-                      className={"ntCmdItem" + (i === cmdIndex ? " active" : "")}
+                      className={
+                        "ntCmdItem" + (i === cmdIndex ? " active" : "")
+                      }
                       onMouseEnter={() => setCmdIndex(i)}
                     >
                       <div className="ntCmdItemLeft">
@@ -985,7 +1202,9 @@ function StudioPortal() {
               )}
             </div>
             <div className="ntCmdFoot">
-              <span>{t("↑ ↓ 选择 · Enter 打开", "↑ ↓ Navigate · Enter Open")}</span>
+              <span>
+                {t("↑ ↓ 选择 · Enter 打开", "↑ ↓ Navigate · Enter Open")}
+              </span>
               <span>Web# Studio</span>
             </div>
           </div>

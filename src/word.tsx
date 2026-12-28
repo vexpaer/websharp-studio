@@ -1,3 +1,6 @@
+import { useStudio, action, num, str } from "./studioBridge";
+import { useDisk, openAction, type Target } from "./disk";
+import { wordSave } from "./docx";
 import { useEffect, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -72,6 +75,7 @@ const Typography = TextStyle.extend({
 });
 
 const sample = () => ({
+  source: undefined as undefined | { html: string; bytes: ArrayBuffer },
   title: L("海岸观察笔记", "Coastal Field Notes"),
   html: L(
     "<h1>潮水退去以后</h1><p><em>海岸观察笔记　·　十月，东岸</em></p><p>天还没亮，潮水已经退到了防波堤的尽头。沿着湿润的沙滩往北走，脚下偶尔传来空心的轻响。那是昨夜留在沙面上的一层薄壳，还来不及被风吹散。</p><h2>潮间带的清晨</h2><p>我们把第一根标尺插在岩石旁。一个小时里，水线缓慢移动了三次。退潮时露出的浅水洼里，细小的虾群在海藻的阴影下聚拢。只要稍微蹲低一点，就能看见它们透明的触须。</p><blockquote><p>同一片海滩，每天只有几分钟看起来像昨天。</p></blockquote><h2>下一次出发</h2><ul><li><p>在同一块礁石旁记录水线和风向。</p></li><li><p>沿北侧步道拍摄固定机位的照片。</p></li><li><p>带上细头铅笔和防水记录纸。</p></li></ul><p></p>",
@@ -97,27 +101,33 @@ function Writer({
     [term, query] = useState(""),
     [replacement, replace] = useState(""),
     [index, focus] = useState(0);
-  const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Underline,
-      Typography,
-      Color,
-      Link.configure({ openOnClick: false, autolink: false }),
-      Image.configure({ allowBase64: true }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableHeader,
-      TableCell,
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
-    ],
-    content: p.data.html,
-    onUpdate: ({ editor }) =>
-      p.change((d) => ({ ...d, html: editor.getHTML() }), false),
-    editorProps: {
-      attributes: { "aria-label": L("正文", "Document body"), spellcheck: "false" },
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit,
+        Underline,
+        Typography,
+        Color,
+        Link.configure({ openOnClick: false, autolink: false }),
+        Image.configure({ allowBase64: true }),
+        Table.configure({ resizable: true }),
+        TableRow,
+        TableHeader,
+        TableCell,
+        TextAlign.configure({ types: ["heading", "paragraph"] }),
+      ],
+      content: p.data.html,
+      onUpdate: ({ editor }) =>
+        p.change((d) => ({ ...d, html: editor.getHTML() }), false),
+      editorProps: {
+        attributes: {
+          "aria-label": L("正文", "Document body"),
+          spellcheck: "false",
+        },
+      },
     },
-  });
+    [p.instance],
+  );
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey) {
@@ -125,46 +135,222 @@ function Writer({
           e.preventDefault();
           search(true);
         }
-        if (e.key === "s") {
-          e.preventDefault();
-          notice(
-            L(
-              "自动保存已开启，可从导出菜单下载文稿",
-              "Auto-save is enabled; use the Export menu to download",
-            ),
-          );
-        }
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+
+  const disk = useDisk(
+    p.data,
+    p.data.title + ".docx",
+    [".docx", ".html", ".htm", ".txt"],
+    async (d, name) => {
+      if (/\.txt$/i.test(name))
+        return new Blob([
+          Array.from(
+            new DOMParser().parseFromString(d.html, "text/html").body.children,
+            (n) => n.textContent,
+          ).join("\n"),
+        ]);
+      if (/\.html?$/i.test(name)) {
+        if (
+          !confirm(
+            t(
+              "将按编辑器正文重建 HTML，可能移除样式、脚本和页面结构。继续？",
+              "Saving the editor body may remove HTML layout, scripts or styles. Continue?",
+            ),
+          )
+        )
+          throw new DOMException("Cancelled", "AbortError");
+        return new Blob([
+          '<!doctype html><meta charset="utf-8"><article>',
+          d.html,
+          "</article>",
+        ]);
+      }
+      return wordSave(d.html, d.title, d.source);
+    },
+  );
+  async function openWord(f: File, target?: Target) {
+    const html = await readDoc(f),
+      bytes = /\.docx$/i.test(f.name) ? await f.arrayBuffer() : undefined;
+    if (
+      !confirm(
+        t(
+          "打开文件并替换当前草稿？",
+          "Open file and replace the current draft?",
+        ),
+      )
+    )
+      throw new DOMException("Cancelled", "AbortError");
+    load(f.name.replace(/\.[^.]+$/, ""), html, target, f, bytes);
+  }
+  function matches(term: string) {
+    const hits: { from: number; to: number }[] = [];
+    if (term)
+      editor?.state.doc.descendants((n, pos) => {
+        if (!n.isTextblock) return;
+        const flat = n.textBetween(0, n.content.size, "", "\uFFFC");
+        for (
+          let at = flat.indexOf(term);
+          at >= 0;
+          at = flat.indexOf(term, at + term.length)
+        )
+          hits.push({ from: pos + 1 + at, to: pos + 1 + at + term.length });
+        return false;
+      });
+    return hits;
+  }
+  const [layout, printMode] = useState(false);
+  const blocks = () => {
+    const result: {
+      pos: number;
+      type: string;
+      level?: number;
+      text: string;
+      end: number;
+    }[] = [];
+    editor?.state.doc.descendants((n, pos) => {
+      if (n.isTextblock)
+        result.push({
+          pos,
+          type: n.type.name,
+          level: n.attrs.level,
+          text: n.textContent,
+          end: pos + n.nodeSize - 1,
+        });
+    });
+    return result;
+  };
+  const pages = () =>
+    Math.max(1, Math.ceil((editor?.view.dom.scrollHeight || 0) / 971));
+  useStudio("word", {
+    key: p.instance,
+    ready: !!editor,
+    version: p.data,
+    save: disk.agentSave,
+    read: () => ({
+      title: p.data.title,
+      blocks: blocks(),
+      selection: editor!.state.selection.toJSON(),
+      estimatedPages: pages(),
+      disk: disk.statusKey,
+    }),
+    commands: {
+      openFile: openAction(disk, openWord),
+      paragraph: action(
+        "Change block at pos. Optional text, level (0 paragraph, 1-3 heading).",
+        (a) => {
+          const b = blocks().find((v) => v.pos === a.pos);
+          if (!b) throw Error("Unknown paragraph");
+          const ed = editor!,
+            chain = ed.chain().setTextSelection(b.pos + 1);
+          if (a.level !== undefined) {
+            const level = num(a.level, 0, 3);
+            if (!Number.isInteger(level)) throw Error("Invalid level");
+            if (level) chain.setHeading({ level: level as 1 | 2 | 3 });
+            else chain.setParagraph();
+          }
+          if (a.text !== undefined)
+            chain.command(({ tr }) => {
+              tr.insertText(str(a.text), b.pos + 1, b.end);
+              return true;
+            });
+          return chain.scrollIntoView().run();
+        },
+      ),
+      replace: action(
+        "Exact find and text, optional 1-based occurrence, otherwise all.",
+        (a) => {
+          const hits = matches(str(a.find)),
+            chosen =
+              a.occurrence === undefined
+                ? hits
+                : [hits[num(a.occurrence, 1, hits.length) - 1]];
+          const ed = editor!,
+            tr = ed.state.tr;
+          for (const hit of chosen.reverse())
+            tr.insertText(str(a.text), hit.from, hit.to);
+          ed.view.dispatch(tr);
+          return { count: chosen.length };
+        },
+      ),
+      append: action("Append plain text as a paragraph.", (a) =>
+        editor!.commands.insertContentAt(editor!.state.doc.content.size, {
+          type: "paragraph",
+          content: [{ type: "text", text: str(a.text) }],
+        }),
+      ),
+      table: action("Insert at selection with rows, cols", (a) =>
+        editor!.commands.insertTable({
+          rows: Math.floor(num(a.rows, 1, 100)),
+          cols: Math.floor(num(a.cols, 1, 20)),
+          withHeaderRow: true,
+        }),
+      ),
+      undo: action("Undo", () => editor!.commands.undo()),
+      redo: action("Redo", () => editor!.commands.redo()),
+    },
+  });
+  useEffect(() => {
+    if (!find || !editor || !term || !globalThis.Highlight) return;
+    const marks = new Highlight();
+    for (const m of matches(term)) {
+      const range = document.createRange(),
+        a = editor.view.domAtPos(m.from),
+        b = editor.view.domAtPos(m.to);
+      range.setStart(a.node, a.offset);
+      range.setEnd(b.node, b.offset);
+      marks.add(range);
+    }
+    CSS.highlights.set("word-search", marks);
+    return () => {
+      CSS.highlights.delete("word-search");
+    };
+  }, [editor, p.data, term, find]);
   if (!editor) return null;
   const ed = editor,
     chain = () => ed.chain().focus(),
     { title, html } = p.data;
-  function load(title: string, html: string) {
+  function load(
+    title: string,
+    html: string,
+    target?: Target,
+    file?: File,
+    bytes?: ArrayBuffer,
+  ) {
+    const original = ed.getHTML();
     ed.commands.setContent(html);
-    p.change({ title, html: ed.getHTML() }, false);
+    html = ed.getHTML();
+    const data = { title, html, source: bytes ? { bytes, html } : undefined };
+    if (disk.bind(file ? data : undefined, target, file)) p.replace(data);
+    else ed.commands.setContent(original);
   }
-  const headings: { text: string; level: number; pos: number }[] = [],
-    hits: { from: number; to: number }[] = [];
-  ed.state.doc.descendants((n, pos) => {
-    if (n.type.name === "heading")
-      headings.push({ text: n.textContent, level: n.attrs.level, pos });
-    if (term && n.isText) {
-      let at = 0;
-      while ((at = n.text!.indexOf(term, at)) !== -1) {
-        hits.push({ from: pos + at, to: pos + at + term.length });
-        at += term.length;
-      }
-    }
-  });
+  const headings = blocks()
+      .filter((b) => b.type === "heading")
+      .map((b) => ({ ...b, level: b.level! })),
+    hits = matches(term);
+  function moveSection(pos: number, to: number) {
+    const h = headings.find((h) => h.pos === pos);
+    if (!h) return;
+    const doc = ed.state.doc,
+      end =
+        headings.find((n) => n.pos > pos && n.level <= h.level)?.pos ??
+        doc.content.size;
+    if (to >= pos && to <= end) return;
+    ed.view.dispatch(
+      ed.state.tr
+        .delete(pos, end)
+        .insert(to > end ? to - (end - pos) : to, doc.slice(pos, end).content),
+    );
+  }
+
   function go(i: number) {
     if (!hits.length) return;
     const j = (i + hits.length) % hits.length;
     focus(j);
-    chain().setTextSelection(hits[j]).scrollIntoView().run();
+    ed.chain().setTextSelection(hits[j]).scrollIntoView().run();
   }
   const btn = (
     label: string,
@@ -201,24 +387,28 @@ function Writer({
                   load(t("未命名文稿", "Untitled Document"), "<p></p>");
               }}
               accept=".docx,.txt,.html,.htm"
-              open={async (f) => {
-                const html = await readDoc(f);
-                if (
-                  confirm(
-                    t(
-                      "打开文件并替换当前草稿？",
-                      "Open file and replace the current draft?",
-                    ),
-                  )
-                )
-                  load(f.name.replace(/\.[^.]+$/, ""), html);
-              }}
+              open={openWord}
+              pick={() => disk.pick(openWord)}
+              pickNative={
+                disk.pickNative ? () => disk.pickNative!(openWord) : undefined
+              }
               extra={
-                <button onClick={() => load(sample().title, sample().html)}>
-                  {t("载入示例", "Load Sample")}
-                </button>
+                <>
+                  <button onClick={() => void disk.save(true)}>
+                    {t("另存为…", "Save As…")}
+                  </button>
+                  <button onClick={() => load(sample().title, sample().html)}>
+                    {t("载入示例", "Load Sample")}
+                  </button>
+                </>
               }
             />
+            <button
+              title={disk.filename ?? "Ctrl+S"}
+              onClick={() => void disk.save()}
+            >
+              {t("保存", "Save")} · {disk.status}
+            </button>
             <div className="history line">
               {btn(t("撤销", "Undo"), Undo2, () => chain().undo().run())}
               {btn(t("重做", "Redo"), Redo2, () => chain().redo().run())}
@@ -423,14 +613,17 @@ function Writer({
             value={term}
             onChange={(e) => {
               query(e.target.value);
-              focus(0);
+              focus(-1);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") go(index);
+              if (e.key === "Enter") go(index + (e.shiftKey ? -1 : 1));
               if (e.key === "Escape") search(false);
             }}
           />
-          <small>{t(`${hits.length} 项`, `${hits.length} matches`)}</small>
+          <small>
+            {hits.length ? index + 1 : 0}/
+            {t(`${hits.length} 项`, `${hits.length} matches`)}
+          </small>
           {btn(t("上一个", "Previous"), ChevronUp, () => go(index - 1))}
           {btn(t("下一个", "Next"), ChevronDown, () => go(index + 1))}
           <input
@@ -438,6 +631,18 @@ function Writer({
             value={replacement}
             onChange={(e) => replace(e.target.value)}
           />
+          <button
+            disabled={!hits[index]}
+            onClick={() => {
+              const h = hits[index];
+              ed.view.dispatch(
+                ed.state.tr.insertText(replacement, h.from, h.to),
+              );
+              focus(0);
+            }}
+          >
+            {t("替换当前", "Replace current")}
+          </button>
           <button
             disabled={!hits.length}
             onClick={() => {
@@ -457,9 +662,38 @@ function Writer({
         {outline && (
           <aside className="pane">
             <h3>{t("文档大纲", "Outline")}</h3>
+            {ed.isActive("heading") && (
+              <button
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const level = ed.getAttributes("heading").level,
+                    attrs = ed.getAttributes("textStyle");
+                  const tr = ed.state.tr;
+                  for (const h of headings)
+                    if (h.level === level && h.end > h.pos + 1)
+                      tr.addMark(
+                        h.pos + 1,
+                        h.end,
+                        ed.schema.marks.textStyle.create(attrs),
+                      );
+                  ed.view.dispatch(tr);
+                }}
+              >
+                {t("同步同级标题样式", "Apply style to this level")}
+              </button>
+            )}
             {headings.map((h) => (
               <button
                 key={h.pos}
+                draggable
+                onDragStart={(e) =>
+                  e.dataTransfer.setData("application/x-heading", String(h.pos))
+                }
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  const n = e.dataTransfer.getData("application/x-heading");
+                  if (n) moveSection(Number(n), h.pos);
+                }}
                 style={{ paddingLeft: 10 + 14 * (h.level - 1) }}
                 onClick={() =>
                   chain()
@@ -479,7 +713,10 @@ function Writer({
           </aside>
         )}
         <div className="paperScroll scroll fill">
-          <div className="paper" style={{ zoom: scale / 100 }}>
+          <div
+            className={layout ? "paper paged" : "paper"}
+            style={{ zoom: scale / 100 }}
+          >
             <EditorContent editor={ed} />
           </div>
         </div>
@@ -488,8 +725,16 @@ function Writer({
         <span>{t(`${count} 字符`, `${count} chars`)}</span>
         <span>·</span>
         {p.status}
+        <button onClick={() => printMode(!layout)}>
+          {t("分页预览", "Page guides")} · ≈ {pages()}
+        </button>
+        <button onClick={() => chain().setHorizontalRule().run()}>
+          {t("分页符", "Page break")}
+        </button>
         <div className="fill" />
-        {btn(t("缩小", "Zoom Out"), Minus, () => zoom(Math.max(40, scale - 10)))}
+        {btn(t("缩小", "Zoom Out"), Minus, () =>
+          zoom(Math.max(40, scale - 10)),
+        )}
         <input
           type="range"
           aria-label={t("缩放", "Zoom")}

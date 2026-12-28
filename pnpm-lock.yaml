@@ -107,9 +107,15 @@ importers:
       mp4-muxer:
         specifier: 5.2.2
         version: 5.2.2
+      paper:
+        specifier: 0.12.18
+        version: 0.12.18
       pptxgenjs:
         specifier: 4.0.1
         version: 4.0.1
+      svgpath:
+        specifier: 2.6.0
+        version: 2.6.0
     devDependencies:
       '@types/react':
         specifier: 19.1.10
@@ -898,6 +904,10 @@ packages:
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
+  paper@0.12.18:
+    resolution: {integrity: sha512-ZSLIEejQTJZuYHhSSqAf4jXOnii0kPhCJGAnYAANtdS72aNwXJ9cP95tZHgq1tnNpvEwgQhggy+4OarviqTCGw==}
+    engines: {node: '>=8.0.0'}
+
   path-is-absolute@1.0.1:
     resolution: {integrity: sha512-AVbw3UJ2e9bq64vSaS9Am0fje1Pa8pbGqTTsmXfaIiMpnr5DlDhfJOuLj9Sf95ZPVDAUerDfEk88MPmPe7UCQg==}
     engines: {node: '>=0.10.0'}
@@ -1039,6 +1049,9 @@ packages:
 
   style-mod@4.1.5:
     resolution: {integrity: sha512-WQ2llCZa9sZSkJA+aOwpg5DkfbAXFKGh//t3MRTBeruFiSBC+GXUmbBzrw3bXyboCWAbtCW9InDfBsXrRD/rAg==}
+
+  svgpath@2.6.0:
+    resolution: {integrity: sha512-OIWR6bKzXvdXYyO4DK/UWa1VA1JeKq8E+0ug2DG98Y/vOmMpfZNj+TIG988HjfYSqtcy/hFOtZq/n/j5GSESNg==}
 
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
@@ -1846,6 +1859,8 @@ snapshots:
 
   pako@1.0.11: {}
 
+  paper@0.12.18: {}
+
   path-is-absolute@1.0.1: {}
 
   picocolors@1.1.1: {}
@@ -2051,6 +2066,8 @@ snapshots:
       safe-buffer: 5.1.2
 
   style-mod@4.1.5: {}
+
+  svgpath@2.6.0: {}
 
   tinyglobby@0.2.17:
     dependencies:

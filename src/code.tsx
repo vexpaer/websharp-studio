@@ -1,3 +1,6 @@
+import { flushSync } from "react-dom";
+import { action, useStudio, num, str } from "./studioBridge";
+import { undo } from "@codemirror/commands";
 import { pickPath, workspaceRef } from "./workspace";
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import { EditorView } from "@codemirror/view";
@@ -207,6 +210,9 @@ function ConsolePane({ cwd }: { cwd: string }) {
           )}
         </span>
       )}
+      <button onClick={() => setPhase("idle")}>
+        {t("停止终端", "Stop terminal")}
+      </button>
       <div ref={ref} className="termHost" />
     </div>
   ) : (
@@ -312,7 +318,7 @@ function Code() {
     restyle(v, dark, wrap, size);
     v.scrollDOM.scrollTop = d.top || 0;
     v.focus();
-    refresh();
+    flushSync(refresh);
   }
   function close(d: Doc) {
     if (
@@ -398,7 +404,7 @@ function Code() {
   }
   async function directory() {
     if (!rt) return settings();
-    const path = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
+    const path = await pickPath(rt, { kind: "directory", access: "readwrite" });
     if (path) {
       const files = await list(path, 0);
       folder(path);
@@ -433,13 +439,280 @@ function Code() {
     await read(
       base(path),
       new Uint8Array(
-        await new Response(await rt.fs.read(workspaceRef(rt!, path))).arrayBuffer(),
+        await new Response(
+          await rt.fs.read(workspaceRef(rt!, path)),
+        ).arrayBuffer(),
       ),
       { path, mtime: stat.modifiedAt },
     );
   }
-  async function save(as = false) {
-    if (locking.current) return;
+
+  const [files, indexFiles] = useState<Row[]>([]),
+    [conflict, setConflict] = useState<{
+      doc: Doc;
+      text: string;
+      mtime: string | number | undefined;
+      mine: string;
+    }>();
+  useEffect(() => {
+    let stop = false;
+    indexFiles([]);
+    if (!rt || !root) return;
+    const queue = [root],
+      result: Row[] = [];
+    (async () => {
+      while (queue.length && !stop && result.length < 8000) {
+        const path = queue.shift()!;
+        try {
+          for (const r of await list(path, 0)) {
+            if (stop) return;
+            if (r.dir) {
+              if (
+                !/^(node_modules|\.git|dist|build|target|\.venv)$/i.test(
+                  base(r.path),
+                )
+              )
+                queue.push(r.path);
+            } else result.push(r);
+          }
+        } catch {
+          continue;
+        }
+        if (!stop) indexFiles(result.slice());
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [root, rt]);
+  const searchTask = useRef<AbortController | null>(null);
+  const [searchValue, searchFor] = useState(""),
+    [replaceValue, setReplace] = useState(""),
+    [marked, mark] = useState<number[]>([]);
+  const [results, hits] = useState<
+      { row: Row; line: number; text: string; col: number }[]
+    >([]),
+    [searching, progress] = useState(false);
+  useEffect(
+    () => () => {
+      searchTask.current?.abort();
+      hits([]);
+    },
+    [root, rt],
+  );
+  async function searchFiles() {
+    if (!rt || !root) {
+      notice(t("请先打开文件夹", "Open a folder first"));
+      return;
+    }
+    const term = prompt(t("在项目中查找", "Find in files"));
+    if (!term) return;
+    searchTask.current?.abort();
+    const ctrl = new AbortController();
+    searchTask.current = ctrl;
+    progress(true);
+    hits([]);
+    filter("");
+    searchFor(term);
+    mark([]);
+    setReplace("");
+    show(true);
+    point(0);
+    try {
+      const matches: typeof results = [];
+      for (const row of files) {
+        if (ctrl.signal.aborted || matches.length >= 300) break;
+        try {
+          const ref = workspaceRef(rt, row.path),
+            d = docs.current.find((d) => d.path === row.path);
+          if (!d && Number((await rt.fs.stat(ref)).size) > 1024 * 1024)
+            continue;
+          const content = d
+            ? d.state.doc.toString()
+            : await new Response(
+                await rt.fs.read(ref, { signal: ctrl.signal }),
+              ).text();
+          if (content.includes("\0")) continue;
+          for (const [i, text] of content.split(/\r?\n/).entries()) {
+            for (
+              let col = text.indexOf(term);
+              col >= 0 && matches.length < 300;
+              col = text.indexOf(term, col + term.length)
+            )
+              matches.push({
+                row,
+                line: i + 1,
+                text: text.slice(Math.max(0, col - 40), col + term.length + 90),
+                col,
+              });
+            if (matches.length >= 300) break;
+          }
+          if (!ctrl.signal.aborted) hits([...matches]);
+        } catch {
+          continue;
+        }
+      }
+    } finally {
+      if (searchTask.current === ctrl) progress(false);
+    }
+  }
+  async function replaceChecked() {
+    const chosen = results.filter((_, i) => marked.includes(i));
+    for (const row of new Set(chosen.map((x) => x.row))) {
+      await visit(row);
+      const v = view.current!,
+        doc = v.state.doc;
+      const edits = chosen
+        .filter((x) => x.row === row)
+        .map(({ line, col }) => {
+          const at = doc.line(line).from + col;
+          if (doc.sliceString(at, at + searchValue.length) !== searchValue)
+            throw Error(
+              t("文件已改变，请重新查找", "Contents changed. Repeat search"),
+            );
+          return {
+            from: at,
+            to: at + searchValue.length,
+            insert: replaceValue,
+          };
+        });
+      v.dispatch({ changes: edits });
+    }
+    hits([]);
+    show(false);
+    notice(
+      t(
+        "已修改选中项，请检查后保存",
+        "Edits applied. Review and save each file.",
+      ),
+    );
+  }
+  const sessionKey = "studio.code.tabs.v1";
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
+      if (
+        Array.isArray(saved) &&
+        saved.length &&
+        confirm(
+          t("恢复本标签页未保存的代码？", "Restore unsaved files in this tab?"),
+        )
+      )
+        for (const d of saved)
+          if (typeof d.name === "string" && typeof d.text === "string") {
+            activate(make(d.name, d.text));
+            view.current!.dispatch({
+              selection: { anchor: Math.min(d.pos || 0, d.text.length) },
+            });
+          }
+    } catch {}
+    const backup = () => {
+      try {
+        sessionStorage.setItem(
+          sessionKey,
+          JSON.stringify(
+            docs.current
+              .filter(dirty)
+              .map((d) => ({
+                name: d.name,
+                text: d.state.doc.toString(),
+                pos: d.state.selection.main.head,
+              })),
+          ),
+        );
+      } catch {}
+    };
+    window.addEventListener("pagehide", backup);
+    const clock = setInterval(backup, 3000);
+    return () => {
+      clearInterval(clock);
+      window.removeEventListener("pagehide", backup);
+    };
+  }, []);
+  useStudio("code", {
+    key: current.id,
+    version: current.state.doc,
+    save: (s) => save(false, s),
+    read: (a) => {
+      const offset = num(a.offset ?? 0, 0, current.state.doc.length),
+        end = offset + 30000;
+      return {
+        tabs: all.map((d) => ({ id: d.id, name: d.name, dirty: dirty(d) })),
+        id: current.id,
+        name: current.name,
+        selection: current.state.selection.toJSON(),
+        length: current.state.doc.length,
+        offset,
+        text: current.state.doc.sliceString(offset, end),
+        before: a.diff ? current.initial?.sliceString(offset, end) : undefined,
+        files: files.slice(0, 500).map((r) => r.path.slice(root.length + 1)),
+      };
+    },
+    commands: {
+      openFile: action(
+        "Open via picker",
+        async (a) => {
+          if (!(a.file instanceof File)) return open();
+          const handle =
+            typeof FileSystemFileHandle !== "undefined" &&
+            a.handle instanceof FileSystemFileHandle
+              ? a.handle
+              : undefined;
+          const f = handle ? await handle.getFile() : a.file;
+          if (f.size > 16 * 1024 * 1024) throw Error("Maximum 16 MiB");
+          await read(f.name, new Uint8Array(await f.arrayBuffer()), {
+            handle,
+            mtime: f.lastModified,
+          });
+        },
+        "disk",
+      ),
+      folder: action("Choose a local project", directory, "disk"),
+      visit: action(
+        "Open project file by exact relative name",
+        async (a) => {
+          const r = files.find((r) => r.path.slice(root.length + 1) === a.name);
+          if (!r) throw Error("Unknown file");
+          await visit(r);
+        },
+        "disk",
+      ),
+      select: action(
+        "Activate tab by id",
+        (a) => {
+          const d = all.find((d) => d.id === a.id);
+          if (!d) throw Error("Missing file");
+          activate(d);
+        },
+        "view",
+      ),
+      edit: action(
+        "Replace [from,to) UTF-16 positions with text. Optional expected original string.",
+        (a) => {
+          const doc = current.state.doc,
+            from = num(a.from, 0, doc.length),
+            to = num(a.to, from, doc.length);
+          if (
+            !Number.isInteger(from) ||
+            !Number.isInteger(to) ||
+            (a.expected !== undefined &&
+              doc.sliceString(from, to) !== a.expected)
+          )
+            throw Error("Range mismatch");
+          view.current!.dispatch({
+            changes: { from, to, insert: str(a.text) },
+            selection: { anchor: from },
+            scrollIntoView: true,
+          });
+        },
+      ),
+      preview: action("Run sandboxed preview", play, "disk"),
+      undo: action("Undo", () => undo(view.current!)),
+    },
+  });
+
+  async function save(as = false, signal?: AbortSignal) {
+    if (locking.current) throw Error("Busy");
     locking.current = true;
     wait(true);
     const d = current,
@@ -458,13 +731,20 @@ function Code() {
       );
       if (d.path && !as) {
         if (!rt)
-          throw Error(
-            L("请连接 Web# 或另存为", "Connect Web# or use Save As"),
-          );
+          throw Error(L("请连接 Web# 或另存为", "Connect Web# or use Save As"));
         const ref = workspaceRef(rt!, d.path);
-        if ((await rt.fs.stat(ref)).modifiedAt !== d.mtime)
+        const mtime = (await rt.fs.stat(ref)).modifiedAt;
+        if (mtime !== d.mtime) {
+          const text = await new Response(await rt.fs.read(ref)).text();
+          setConflict({ doc: d, text, mtime, mine: doc.toString() });
           throw Error(conflict);
-        await blob.stream().pipeTo(await rt.fs.write(ref, { mode: "replace" }));
+        }
+        signal?.throwIfAborted();
+        await blob
+          .stream()
+          .pipeTo(await rt.fs.write(ref, { mode: "replace", signal }), {
+            signal,
+          });
         d.mtime = (await rt.fs.stat(ref)).modifiedAt;
       } else {
         let h = as ? undefined : d.handle;
@@ -472,14 +752,31 @@ function Code() {
           if (!picker.showSaveFilePicker) {
             download(blob, d.name);
             notice(L("已请求下载副本", "Download copy requested"));
-            return;
+            return { status: "download_requested" };
           }
           h = await picker.showSaveFilePicker({ suggestedName: d.name });
-        } else if ((await h.getFile()).lastModified !== d.mtime)
-          throw Error(conflict);
+        } else {
+          const f = await h.getFile();
+          if (f.lastModified !== d.mtime) {
+            setConflict({
+              doc: d,
+              text: await f.text(),
+              mtime: f.lastModified,
+              mine: doc.toString(),
+            });
+            throw Error(conflict);
+          }
+        }
+        signal?.throwIfAborted();
         const stream = await h.createWritable();
-        await stream.write(blob);
-        await stream.close();
+        try {
+          await stream.write(blob);
+          signal?.throwIfAborted();
+          await stream.close();
+        } catch (e) {
+          await stream.abort().catch(() => {});
+          throw e;
+        }
         d.handle = h;
         d.path = undefined;
         d.mtime = (await h.getFile()).lastModified;
@@ -487,6 +784,7 @@ function Code() {
       }
       d.initial = doc;
       notice(L("已保存 ", "Saved ") + d.name);
+      return { status: "saved" };
     } finally {
       locking.current = false;
       wait(false);
@@ -538,22 +836,61 @@ function Code() {
     [t("放大字体", "Zoom In"), () => font(Math.min(26, size + 1)), ""],
     [t("缩小字体", "Zoom Out"), () => font(Math.max(11, size - 1)), ""],
   ];
+  const parsed = /^(.*):(\d+)$/.exec(query);
+  function jump() {
+    if (!parsed) return;
+    const v = view.current!,
+      line = Math.max(1, Math.min(v.state.doc.lines, Number(parsed[2])));
+    v.dispatch({
+      selection: { anchor: v.state.doc.line(line).from },
+      scrollIntoView: true,
+    });
+  }
   const options: [string, () => void, string][] = [
+    ...results.map(({ row, line, text }): [string, () => void, string] => [
+      base(row.path) + ":" + line + "  " + text,
+      () =>
+        run(async () => {
+          await visit(row);
+          const v = view.current!;
+          v.dispatch({
+            selection: {
+              anchor: v.state.doc.line(Math.min(line, v.state.doc.lines)).from,
+            },
+            scrollIntoView: true,
+          });
+        }),
+      row.path.slice(root.length + 1),
+    ]),
     ...all.map((d): [string, () => void, string] => [
       d.name,
-      () => activate(d),
+      () => {
+        activate(d);
+        jump();
+      },
       t("已打开", "Open"),
     ]),
-    ...tree
+    ...(files.length ? files : tree)
       .filter((r) => !r.dir)
       .map((r): [string, () => void, string] => [
         r.path.slice(root.length + 1),
-        () => run(() => visit(r)),
+        () =>
+          run(async () => {
+            await visit(r);
+            jump();
+          }),
         t("文件", "File"),
       ]),
     ...commands,
-  ].filter(([label]) => label.toLowerCase().includes(query.toLowerCase()));
+  ].filter(([label]) =>
+    label
+      .toLowerCase()
+      .replaceAll("\\", "/")
+      .includes((parsed?.[1] ?? query).toLowerCase().replaceAll("\\", "/")),
+  );
   function quick() {
+    searchTask.current?.abort();
+    hits([]);
     filter("");
     point(0);
     show(true);
@@ -576,7 +913,8 @@ function Code() {
         p: quick,
         b: () => panel(!side),
         g: () => gotoLine(view.current!),
-        f: () => openSearchPanel(view.current!),
+        f: () =>
+          e.shiftKey ? void searchFiles() : openSearchPanel(view.current!),
         "`": () => setBottom(bottom === "terminal" ? "" : "terminal"),
       };
       if (action[k]) {
@@ -596,7 +934,10 @@ function Code() {
       <Header
         leading={
           <>
-            <Icon label={t("切换侧栏", "Toggle Sidebar")} onClick={() => panel(!side)}>
+            <Icon
+              label={t("切换侧栏", "Toggle Sidebar")}
+              onClick={() => panel(!side)}
+            >
               <PanelLeft />
             </Icon>
             <button className="quick" onClick={quick}>
@@ -617,7 +958,10 @@ function Code() {
         >
           <Save />
         </Icon>
-        <Icon label={t("切换主题", "Toggle Theme")} onClick={() => theme(!dark)}>
+        <Icon
+          label={t("切换主题", "Toggle Theme")}
+          onClick={() => theme(!dark)}
+        >
           {dark ? <Sun /> : <Moon />}
         </Icon>
         {canRun && (
@@ -745,8 +1089,11 @@ function Code() {
             </Icon>
           </div>
           <div ref={host} className="editorHost fill" />
-          {bottom && (
-            <section className="bottomPanel">
+          {
+            <section
+              className="bottomPanel"
+              style={bottom ? {} : { display: "none" }}
+            >
               <div className="line">
                 <button
                   aria-pressed={bottom === "terminal"}
@@ -785,10 +1132,68 @@ function Code() {
                 />
               )}
             </section>
-          )}
+          }
         </main>
       </div>
+      {conflict && (
+        <div
+          style={{
+            position: "fixed",
+            inset: "12%",
+            zIndex: 1000,
+            background: "#20232a",
+            color: "white",
+            padding: 16,
+          }}
+        >
+          <h3>
+            {conflict.doc.name} ·{" "}
+            {t(
+              "左侧是磁盘文件，右侧可合并编辑",
+              "Disk on left, edit merged result on right",
+            )}
+          </h3>
+          <textarea
+            style={{ width: "49%", height: "65%" }}
+            readOnly
+            value={conflict.text}
+          />
+          <textarea
+            style={{ width: "49%", height: "65%" }}
+            value={conflict.mine}
+            onChange={(e) => setConflict({ ...conflict, mine: e.target.value })}
+          />
+          <button
+            onClick={() => {
+              const d = conflict.doc;
+              activate(d);
+              view.current!.dispatch({
+                changes: {
+                  from: 0,
+                  to: d.state.doc.length,
+                  insert: conflict.mine,
+                },
+              });
+              d.mtime = conflict.mtime;
+              d.initial = make(d.name, conflict.text, true).initial;
+              setConflict(undefined);
+            }}
+          >
+            {t("采用右侧，稍后保存", "Apply right side, save later")}
+          </button>
+          <button onClick={() => setConflict(undefined)}>
+            {t("取消", "Cancel")}
+          </button>
+        </div>
+      )}
       <footer className="line">
+        <button
+          onClick={() =>
+            searching ? searchTask.current?.abort() : void searchFiles()
+          }
+        >
+          {searching ? t("停止搜索", "Stop search") : "Ctrl+Shift+F"}
+        </button>
         <button onClick={() => setBottom(bottom ? "" : "terminal")}>
           <SquareTerminal />
           {t("面板", "Panel")}
@@ -851,6 +1256,45 @@ function Code() {
               }
             }}
           />
+          {results.length > 0 && (
+            <details>
+              <summary>
+                {t("替换预览", "Preview replacements")} · {results.length}
+              </summary>
+              <div className="line">
+                <input
+                  placeholder={t("替换为", "Replace with")}
+                  value={replaceValue}
+                  onChange={(e) => setReplace(e.target.value)}
+                />
+                <button
+                  disabled={!marked.length || searching}
+                  onClick={() => run(replaceChecked)}
+                >
+                  {t("应用到编辑器", "Apply to buffers")} ({marked.length})
+                </button>
+              </div>
+              <div style={{ maxHeight: "25vh", overflow: "auto" }}>
+                {results.map((m, i) => (
+                  <label key={i} style={{ display: "block" }}>
+                    <input
+                      type="checkbox"
+                      checked={marked.includes(i)}
+                      onChange={(e) =>
+                        mark(
+                          e.target.checked
+                            ? [...marked, i]
+                            : marked.filter((n) => n !== i),
+                        )
+                      }
+                    />
+                    {base(m.row.path)}:{m.line} · <del>{searchValue}</del> →{" "}
+                    <ins>{replaceValue}</ins> · {m.text}
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="choices scroll">
             {!options.length &&
               t("没有匹配的文件或命令", "No matching files or commands")}

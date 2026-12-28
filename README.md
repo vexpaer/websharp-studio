@@ -22,6 +22,10 @@
 
 Agent 的审批、会话临时放行和工作区搜索由网页处理。切换应用内的审批模式不会改变 Web# 的站点权限或沙箱。每次重新连接后需要重新选择工作区。网页部署时，同一来源下的页面共享站点权限。需要独立授权时，把单文件应用部署到独立来源，或分别打开离线 HTML。
 
+## Studio 标签页与外部 MCP
+
+打开 agent.html，使用顶栏 Studio 菜单或输入 `/studio ppt`。六个创作应用支持从当前标签页读取、编辑、撤销和保存。外部 MCP 客户端可运行 `node tools/studio-mcp.mjs`。参见[接入与文件写回说明](docs/studio.md)。
+
 ## 开发约定
 
 Studio 是使用公开 SDK 的独立应用套件，遵循 [WebSharp 开发规范](https://github.com/vexpaer/WebSharp/blob/main/DEVELOPMENT.md)。同时检出两个仓库时，以配套平台工作区根目录的 `DEVELOPMENT.md` 为准。

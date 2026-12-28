@@ -1,3 +1,6 @@
+import { action, useStudio, num } from "./studioBridge";
+import { openAction } from "./disk";
+import { arrange, editSlide } from "./slideOps";
 import { useState, useEffect, useRef, type PointerEvent } from "react";
 import {
   Type,
@@ -71,7 +74,14 @@ function block(it: Item): React.CSSProperties {
 }
 function content(it: Item) {
   return it.kind === "image" ? (
-    <img draggable={false} src={it.value} />
+    <img
+      draggable={false}
+      style={{
+        objectFit: it.fit ? "contain" : "cover",
+        objectPosition: (it.fx ?? 50) + "% " + (it.fy ?? 50) + "%",
+      }}
+      src={it.value}
+    />
   ) : it.kind === "text" ? (
     <span>{it.value}</span>
   ) : null;
@@ -126,7 +136,7 @@ function Slides() {
       confirm(
         target
           ? t(
-              "打开此演示并替换当前内容？Ctrl+S 会直接写回原件，未支持的动画、图表和版式可能丢失。保留原件请用 Ctrl+Shift+S 另存为。",
+              "打开此演示并替换当前内容？Ctrl+S 会直接写回原件。未支持的对象可能无法预览。保留原件请用 Ctrl+Shift+S 另存为。",
               "Open this presentation and replace current content? Ctrl+S writes back to the original file; unsupported animations or charts may be lost. Use Ctrl+Shift+S to Save As.",
             )
           : t(
@@ -134,14 +144,16 @@ function Slides() {
               "Import text, shapes, and images and replace the current presentation?",
             ),
       ) &&
-      disk.bind(deck, target)
+      disk.bind(deck, target, f)
     ) {
       h.replace(deck);
       go(0);
-    }
+    } else throw new DOMException("Cancelled", "AbortError");
   }
   const [idx, navigate] = useState(0),
-    [selected, select] = useState(""),
+    [selected, primary] = useState(""),
+    [others, setOthers] = useState<string[]>([]),
+    [guides, setGuides] = useState<{ x?: number; y?: number }>({}),
     [text, edit] = useState(""),
     [present, play] = useState(false),
     [notes, note] = useState(true),
@@ -149,6 +161,73 @@ function Slides() {
   const index = Math.min(idx, d.slides.length - 1),
     page = d.slides[index],
     item = page.items.find((it) => it.id === selected);
+  function select(id: string, extra: string[] = []) {
+    primary(id);
+    setOthers(extra.filter((x) => x !== id));
+  }
+  const selection = [selected, ...others].filter((id) =>
+    page.items.some((x) => x.id === id),
+  );
+  const [box, setBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }>();
+  function marquee(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const rect = e.currentTarget
+        .querySelector(".slideSurface")!
+        .getBoundingClientRect(),
+      scale = rect.width / 1280;
+    const x = (e.clientX - rect.left) / scale,
+      y = (e.clientY - rect.top) / scale;
+    const initial = e.shiftKey ? selection : [];
+    if (!initial.length) select("");
+    edit("");
+    function move(ev: globalThis.PointerEvent) {
+      const x2 = (ev.clientX - rect.left) / scale,
+        y2 = (ev.clientY - rect.top) / scale;
+      if (Math.abs(x - x2) + Math.abs(y - y2) < 4) return;
+      const left = Math.min(x, x2),
+        top = Math.min(y, y2),
+        width = Math.abs(x2 - x),
+        height = Math.abs(y2 - y);
+      setBox({ left, top, width, height });
+      const ids = [
+        ...new Set([
+          ...initial,
+          ...page.items
+            .filter(
+              (i) =>
+                i.x >= left &&
+                i.y >= top &&
+                i.x + i.w <= left + width &&
+                i.y + i.h <= top + height,
+            )
+            .map((i) => i.id),
+        ]),
+      ];
+      select(ids[0] || "", ids.slice(1));
+    }
+    function end() {
+      setBox(undefined);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+  function group() {
+    const next = item?.group ? undefined : uid();
+    update({
+      items: page.items.map((i) =>
+        selection.includes(i.id) ? { ...i, group: next } : i,
+      ),
+    });
+  }
   function go(n: number) {
     navigate(Math.max(0, Math.min(n, d.slides.length - 1)));
     select("");
@@ -187,10 +266,25 @@ function Slides() {
     panel(innerWidth > 760);
   }
   function duplicate() {
-    if (item) add({ ...item, id: uid(), x: item.x + 18, y: item.y + 18 });
+    if (!item) return;
+    const groups = new Map(page.items.map((v) => [v.group, uid()]));
+    const copies = page.items
+      .filter((v) => selection.includes(v.id))
+      .map((v) => ({
+        ...v,
+        id: uid(),
+        x: v.x + 18,
+        y: v.y + 18,
+        group: v.group ? groups.get(v.group) : undefined,
+      }));
+    update({ items: [...page.items, ...copies] });
+    select(
+      copies[0].id,
+      copies.slice(1).map((v) => v.id),
+    );
   }
   function remove() {
-    update({ items: page.items.filter((x) => x !== item) });
+    update({ items: page.items.filter((x) => !selection.includes(x.id)) });
     select("");
   }
   function insert(s: Slide) {
@@ -209,7 +303,10 @@ function Slides() {
     go(n);
   }
   function reset() {
-    if (confirm(t("替换当前演示文稿？", "Replace current presentation?")) && disk.bind()) {
+    if (
+      confirm(t("替换当前演示文稿？", "Replace current presentation?")) &&
+      disk.bind()
+    ) {
       h.replace({ title: t("未命名演示", "Untitled Deck"), slides: [slide()] });
       go(0);
     }
@@ -222,7 +319,20 @@ function Slides() {
     if (e.button !== 0 || text === it.id) return;
     e.preventDefault();
     e.stopPropagation();
-    select(it.id);
+    if (e.shiftKey) {
+      const ids = selection.includes(it.id)
+        ? selection.filter((x) => x !== it.id)
+        : [...selection, it.id];
+      select(ids[0] || "", ids.slice(1));
+      return;
+    }
+    const moving =
+      it.group && !e.altKey
+        ? page.items.filter((v) => v.group === it.group).map((v) => v.id)
+        : selection.includes(it.id)
+          ? selection
+          : [it.id];
+    select(it.id, moving);
     edit("");
     const scale =
       e.currentTarget.closest(".slideSurface")!.getBoundingClientRect().width /
@@ -232,19 +342,47 @@ function Slides() {
       const dx = Math.round((event.clientX - e.clientX) / scale),
         dy = Math.round((event.clientY - e.clientY) / scale);
       if (first && Math.abs(dx) + Math.abs(dy) < 3) return;
-      patch(
-        it.id,
-        resize
-          ? { w: Math.max(20, it.w + dx), h: Math.max(20, it.h + dy) }
-          : {
-              x: Math.min(1260, Math.max(-it.w + 20, it.x + dx)),
-              y: Math.min(700, Math.max(-it.h + 20, it.y + dy)),
-            },
-        first,
-      );
+      if (resize)
+        patch(
+          it.id,
+          { w: Math.max(20, it.w + dx), h: Math.max(20, it.h + dy) },
+          first,
+        );
+      else {
+        const rest = page.items.filter((i) => !moving.includes(i.id));
+        const guide: { x?: number; y?: number } = {};
+        function snap(axis: "x" | "y", delta: number) {
+          if (event.altKey) return delta;
+          const size = axis === "x" ? "w" : "h";
+          const points = axis === "x" ? [0, 640, 1280] : [0, 360, 720];
+          for (const r of rest)
+            points.push(r[axis], r[axis] + r[size] / 2, r[axis] + r[size]);
+          for (const v of [0, it[size] / 2, it[size]]) {
+            const now = it[axis] + v + delta,
+              target = points.find((x) => Math.abs(x - now) < 5 / scale);
+            if (target !== undefined) {
+              guide[axis] = target;
+              return delta + target - now;
+            }
+          }
+          return delta;
+        }
+        const x = snap("x", dx),
+          y = snap("y", dy);
+        setGuides(guide);
+        update(
+          {
+            items: page.items.map((i) =>
+              moving.includes(i.id) ? { ...i, x: i.x + x, y: i.y + y } : i,
+            ),
+          },
+          first,
+        );
+      }
       first = false;
     }
     const done = () => {
+      setGuides({});
       window.removeEventListener("pointermove", motion);
       window.removeEventListener("pointerup", done);
       window.removeEventListener("pointercancel", done);
@@ -295,13 +433,73 @@ function Slides() {
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   });
+  function slideIndex(n: unknown) {
+    return n === undefined ? index : Math.trunc(num(n, 1, d.slides.length)) - 1;
+  }
+  useStudio("ppt", {
+    key: h.instance,
+    version: d,
+    ready: h.ready,
+    save: disk.agentSave,
+    read: (a) => {
+      const i = slideIndex(a.page),
+        s = d.slides[i];
+      return {
+        title: d.title,
+        slides: d.slides.map((s, i) => ({
+          id: s.id,
+          page: i + 1,
+          heading: s.items.find((v) => v.kind === "text")?.value.slice(0, 80),
+        })),
+        current: index + 1,
+        selection,
+        page: i + 1,
+        notes: s.notes,
+        items: s.items.map((v) => ({
+          ...v,
+          value: v.kind === "image" ? "[image]" : v.value,
+        })),
+        disk: disk.statusKey,
+      };
+    },
+    commands: {
+      openFile: openAction(disk, openDeck),
+      preview: action(
+        "page: one-based page number",
+        (a) => go(slideIndex(a.page)),
+        "view",
+      ),
+      edit: action(
+        "page (one-based), ops: array of {op:align,ids,mode:left|right|center|top|bottom|middle|spaceX|spaceY}, {op:patch,id,text?,x?,y?,w?,h?,size?,color?,bold?}, {op:add,kind:text|image|rect|ellipse,text?,data?:imageDataURL,x,y,w,h}, {op:notes,text}. Coordinates 1280x720. One undo.",
+        (a) => {
+          const i = slideIndex(a.page),
+            out = editSlide(d.slides[i], a.ops);
+          h.change({
+            ...d,
+            slides: d.slides.map((s, j) => (i === j ? out.page : s)),
+          });
+          go(i);
+          select(out.ids[0] || "", out.ids.slice(1));
+          return { affected: out.ids, page: i + 1 };
+        },
+      ),
+      addPage: action("Insert a blank slide after current", () =>
+        insert(slide(page.bg)),
+      ),
+      undo: action("Undo one edit", h.undo),
+      redo: action("Redo", h.redo),
+    },
+  });
   if (!h.ready) return null;
   if (present)
     return (
       <div className="show" onClick={() => go(index + 1)}>
         <Canvas page={page} />
         <div className="line" onClick={(e) => e.stopPropagation()}>
-          <Icon label={t("上一页", "Previous Slide")} onClick={() => go(index - 1)}>
+          <Icon
+            label={t("上一页", "Previous Slide")}
+            onClick={() => go(index - 1)}
+          >
             <ChevronLeft />
           </Icon>
           {index + 1} / {d.slides.length}
@@ -472,6 +670,84 @@ function Slides() {
           {t("图片", "Image")}
         </button>
         <div className="fill" />
+        {selection.length > 1 && (
+          <button
+            onClick={group}
+            title={t(
+              "编组保存在 Studio 草稿中",
+              "Groups are stored in Studio drafts",
+            )}
+          >
+            {item?.group ? t("解组", "Ungroup") : t("编组", "Group")}
+          </button>
+        )}
+        {item?.kind === "text" && (
+          <button
+            onClick={() => {
+              const node = document.querySelector<HTMLElement>(
+                ".board .selectedObj span",
+              );
+              if (!node) return;
+              const size = Math.max(
+                8,
+                Math.floor(
+                  item.size *
+                    Math.min(
+                      1,
+                      item.h / node.scrollHeight,
+                      item.w / node.scrollWidth,
+                    ),
+                ),
+              );
+              if (size !== item.size) patch(item.id, { size });
+            }}
+          >
+            {t("缩字适应", "Fit text")}
+          </button>
+        )}
+        {selection.length > 0 && (
+          <select
+            aria-label={t("对齐与分布", "Arrange")}
+            value=""
+            onChange={(e) =>
+              update({ items: arrange(page.items, selection, e.target.value) })
+            }
+          >
+            <option disabled value="">
+              {t("对齐与分布", "Arrange")}
+            </option>
+            {[
+              "left",
+              "center",
+              "right",
+              "top",
+              "middle",
+              "bottom",
+              "spaceX",
+              "spaceY",
+            ].map((v, i) => (
+              <option
+                key={v}
+                value={v}
+                disabled={i >= 6 && selection.length < 3}
+              >
+                {t(
+                  [
+                    "左对齐",
+                    "水平居中",
+                    "右对齐",
+                    "顶端对齐",
+                    "垂直居中",
+                    "底端对齐",
+                    "水平等距",
+                    "垂直等距",
+                  ][i],
+                  v,
+                )}
+              </option>
+            ))}
+          </select>
+        )}
         <button aria-pressed={side} onClick={() => panel(!side)}>
           {t("格式", "Format")}
         </button>
@@ -517,20 +793,15 @@ function Slides() {
           </div>
         </aside>
         <section className="central fill">
-          <div
-            className="board fill"
-            onPointerDown={() => {
-              select("");
-              edit("");
-            }}
-          >
+          <div className="board fill" onPointerDown={marquee}>
             <Canvas page={page}>
               {page.items.map((it) => (
                 <div
                   key={it.id}
                   style={block(it)}
                   className={
-                    "object editable " + (it === item ? "selectedObj" : "")
+                    "object editable " +
+                    (selection.includes(it.id) ? "selectedObj" : "")
                   }
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -562,6 +833,41 @@ function Slides() {
                   )}
                 </div>
               ))}
+              {box && (
+                <i
+                  style={{
+                    ...box,
+                    position: "absolute",
+                    background: "#297dff24",
+                    border: "1px solid #297dff",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {guides.x !== undefined && (
+                <i
+                  style={{
+                    position: "absolute",
+                    left: guides.x,
+                    top: 0,
+                    height: 720,
+                    borderLeft: "2px dashed #fb4387",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {guides.y !== undefined && (
+                <i
+                  style={{
+                    position: "absolute",
+                    top: guides.y,
+                    left: 0,
+                    width: 1280,
+                    borderTop: "2px dashed #fb4387",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
             </Canvas>
           </div>
           {notes && (
@@ -600,6 +906,28 @@ function Slides() {
             </label>
             {item ? (
               <>
+                {item.kind === "image" && (
+                  <>
+                    <button onClick={() => patch(item.id, { fit: !item.fit })}>
+                      {item.fit ? t("填充", "Fill") : t("适应", "Fit")}
+                    </button>
+                    {!item.fit &&
+                      (["fx", "fy"] as const).map((k) => (
+                        <label key={k}>
+                          {k === "fx" ? "X" : "Y"}
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={item[k] ?? 50}
+                            onChange={(e) =>
+                              patch(item.id, { [k]: +e.target.value })
+                            }
+                          />
+                        </label>
+                      ))}
+                  </>
+                )}
                 {item.kind !== "image" && (
                   <label className="line">
                     {t("颜色", "Color")}
@@ -703,7 +1031,12 @@ function Slides() {
                     label={t("置于顶层", "Bring to Front")}
                     onClick={() =>
                       update({
-                        items: [...page.items.filter((x) => x !== item), item],
+                        items: [
+                          ...page.items.filter(
+                            (x) => !selection.includes(x.id),
+                          ),
+                          item,
+                        ],
                       })
                     }
                   >
@@ -713,7 +1046,12 @@ function Slides() {
                     label={t("置于底层", "Send to Back")}
                     onClick={() =>
                       update({
-                        items: [item, ...page.items.filter((x) => x !== item)],
+                        items: [
+                          item,
+                          ...page.items.filter(
+                            (x) => !selection.includes(x.id),
+                          ),
+                        ],
                       })
                     }
                   >
@@ -739,13 +1077,41 @@ function Slides() {
                     className="layoutOption"
                     key={i}
                     onClick={() => {
-                      if (
-                        page.items.length &&
-                        !confirm(
-                          t("替换本页内容？", "Replace this slide's content?"),
-                        )
-                      )
+                      if (page.items.length) {
+                        if (!i) return;
+                        const texts = page.items.filter(
+                          (it) => it.kind === "text",
+                        );
+                        update({
+                          items: page.items.map((it) => {
+                            if (it === texts[0])
+                              return { ...it, x: 76, y: 54, w: 1120, h: 110 };
+                            if (it === texts[1])
+                              return {
+                                ...it,
+                                x: 76,
+                                y: 195,
+                                w: i === 2 ? 510 : 1120,
+                                h: 440,
+                              };
+                            if (
+                              i === 2 &&
+                              it.kind === "image" &&
+                              it === page.items.find((x) => x.kind === "image")
+                            )
+                              return {
+                                ...it,
+                                x: 650,
+                                y: 195,
+                                w: 550,
+                                h: 440,
+                                fit: true,
+                              };
+                            return it;
+                          }),
+                        });
                         return;
+                      }
                       const items = i
                         ? [
                             shape(

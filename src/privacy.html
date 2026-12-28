@@ -187,7 +187,7 @@
         <span>Web# Studio</span>
       </a>
       <nav class="nav" aria-label="Language and links">
-        <a href="#en">English</a>
+        <button id="pair">连接 Agent · Pair</button> <a href="#en">English</a>
         <a href="#zh">简体中文</a>
         <a href="index.html">Studio Portal</a>
         <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">GitHub</a>
@@ -201,8 +201,8 @@
       <p class="meta">Applies to Web# (WebSharp) Browser Extension (Chrome, Edge, Firefox, Safari, Opera), Web# Local Runtime, and Web# Studio · Effective December 2026 · v0.1.2</p>
 
       <div class="callout">
-        <strong>Short Summary: Zero Remote Data Collection</strong>
-        Web# does not collect, transmit, sell, or share any personal data, browsing history, page contents, cookies, credentials, or analytics telemetry. Everything stays strictly on your own computer.
+        <strong>Local drafts and external services</strong>
+        Studio keeps drafts on this device. When you ask Agent to work on an editor, content it reads can be sent to the model provider you configured. Saving a draft and writing the original file are separate operations.
       </div>
 
       <section>
@@ -216,6 +216,7 @@
           <li><strong>Local Runtime Database (<code>state/websharp.sqlite</code>)</strong>: Per-origin permission decisions (allowed/denied scopes, selected folders, sandbox mode, and local HTML file SHA-256 / Ed25519 identity records). You can inspect or revoke any permission anytime in the extension's Permission Center, or remove the file upon uninstall.</li>
         </ul>
 
+        <p>Studio drafts use IndexedDB. Code recovery uses this tab’s session storage. File pages may have separate storage. Backups can contain private content.</p><div class="drafts"></div>
         <h2>3. Why Permissions Are Requested</h2>
         <ul>
           <li><strong><code>nativeMessaging</code></strong>: Connects the extension strictly to the local Web# runtime binary (<code>dev.websharp.runtime</code>) installed on your own computer.</li>
@@ -224,13 +225,13 @@
         </ul>
 
         <h2>4. Explicit Consent &amp; OS Kernel Sandbox</h2>
-        <p>Websites never receive silent access to local files, commands, or network proxies. Every sensitive operation requires explicit user approval in the extension consent panel, and all sites run inside an OS kernel sandbox (Windows AppContainer, macOS Seatbelt, Linux Landlock) by default.</p>
+        <p>Updating a local presentation requires write access to that file. Existing grants can allow access without a new prompt. Use Take over in the editor to end Agent control and the extension permission center to revoke file access.</p>
 
         <h2>5. User-Initiated Third-Party Connections</h2>
         <p>Standalone web applications (such as Web# Studio's Agent app) may connect directly to third-party AI model APIs or services <em>only</em> when you explicitly configure an API key, OAuth session, or endpoint inside that app. Those requests go directly from your browser/runtime to the provider you chose; the Web# maintainers never receive your keys or prompts.</p>
 
         <h2>6. Open Source &amp; Contact</h2>
-        <p>Web# is open source and auditable at <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> and <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a>. For privacy or security questions, please open an issue on GitHub.</p>
+        <p>Web# is open source and auditable at <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> and <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a>. Use Issues for ordinary feedback. Report security concerns privately via <a href="https://github.com/vexpaer/websharp-studio/security/advisories/new">Studio</a> · <a href="https://github.com/vexpaer/WebSharp/security/advisories/new">Web# Runtime</a></p>
       </section>
     </article>
 
@@ -241,8 +242,8 @@
       <p class="meta">适用于 Web#（WebSharp）浏览器扩展（Chrome / Edge / Firefox / Safari / Opera）、Web# 本机运行时与 Web# Studio · 2026 年 12 月生效 · v0.1.2</p>
 
       <div class="callout">
-        <strong>一句话摘要：零远端数据收集</strong>
-        Web# 不收集、不上传、不出售也不共享任何个人数据、浏览历史、网页内容、Cookie、凭证或遥测统计。全部权限记录与状态仅保存在你自己的电脑本地。
+        <strong>本机草稿与外部服务</strong>
+        编辑器在本机保存草稿。让 Agent 处理文稿时，读到的内容可能发往你配置的模型服务。只有执行文件保存才会写回原件。
       </div>
 
       <section>
@@ -255,6 +256,7 @@
           <li><strong>本机运行时状态库（<code>state/websharp.sqlite</code>）</strong>：仅保存你对各站点或本地 HTML 文件授予/拒绝的分类权限、选定目录范围、沙箱模式，以及本地 HTML 的 SHA-256 / Ed25519 身份记录。你随时可以在扩展「权限管理中心」撤销，或在卸载时一并清除。</li>
         </ul>
 
+        <p>Studio 通过 IndexedDB 存放草稿。Code 的恢复记录在当前标签页的会话存储中。本地 HTML 的存储空间可能彼此隔离。导出备份可能包含私人内容，请妥善保存。</p><div class="drafts"></div>
         <h2>3. 扩展申请权限的原因</h2>
         <ul>
           <li><strong><code>nativeMessaging</code></strong>：仅用于连接安装在你本机的 Web# 运行时进程（<code>dev.websharp.runtime</code>）。</li>
@@ -263,13 +265,13 @@
         </ul>
 
         <h2>4. 显式授权与 OS 内核沙箱</h2>
-        <p>网页永远无法静默读写你的本地文件或执行系统命令。所有敏感操作都必须经你在扩展弹窗中明确确认，且所有站点默认运行在操作系统内核沙箱（Windows AppContainer / macOS Seatbelt / Linux Landlock）中。</p>
+        <p>保存演示文稿需要所选文件的写入权限。已有的授权可以免去重复确认。在页面点击「接手」断开 Agent，在扩展的权限管理中心撤销文件访问。</p>
 
         <h2>5. 由用户主动配置的第三方服务</h2>
         <p>当你在 Web# Studio（例如 Agent 应用）中主动填写自己的模型 API Key、端点地址或进行 OAuth 登录时，相应请求由你的设备直接发往你所选择的第三方模型服务商，Web# 维护者不会接触或保存你的密钥与对话内容。</p>
 
         <h2>6. 开源审计与联系</h2>
-        <p>Web# 全部源码开源透明，可在 <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> 与 <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a> 查阅与审计。如有任何隐私或安全疑问，请在 GitHub Issues 提出。</p>
+        <p>Web# 全部源码开源透明，可在 <a href="https://github.com/vexpaer/WebSharp" target="_blank" rel="noreferrer">github.com/vexpaer/WebSharp</a> 与 <a href="https://github.com/vexpaer/websharp-studio" target="_blank" rel="noreferrer">github.com/vexpaer/websharp-studio</a> 查阅与审计。一般反馈提交 Issues。安全漏洞请通过以下入口私密报告。<a href="https://github.com/vexpaer/websharp-studio/security/advisories/new">Studio</a> · <a href="https://github.com/vexpaer/WebSharp/security/advisories/new">Web# Runtime</a></p>
       </section>
     </article>
 

@@ -9,6 +9,7 @@ export type Asset = {
   duration: number;
   file?: Blob;
   art?: number;
+  linkedSize?: number;
 };
 export type Clip = {
   id: string;
@@ -42,6 +43,10 @@ export type Film = {
   music: string;
   volume: number;
   musicStart: number;
+  musicOffset?: number;
+  referenceMedia?: boolean;
+  voice?: { asset: string; start: number; volume: number; offset?: number };
+  overlay?: { asset: string; start: number; end: number; size: number };
 };
 export const lengthOf = (c: Clip) => (c.end - c.start) / c.speed;
 export function clip(a: Asset): Clip {
@@ -211,7 +216,9 @@ export async function asset(file: File) {
         setTimeout(
           () =>
             reject(
-              Error(L("无法解析素材时长", "Could not determine media duration")),
+              Error(
+                L("无法解析素材时长", "Could not determine media duration"),
+              ),
             ),
           5000,
         );
@@ -279,15 +286,26 @@ export class Player {
     for (const [id, media] of this.media) {
       const el = media.el;
       if (!(el instanceof HTMLMediaElement)) continue;
-      const music = id === f.music,
-        at = music ? t - f.musicStart : c ? c.start + local * c.speed : 0;
+      const voice = f.voice?.asset === id ? f.voice : undefined,
+        music = id === f.music || !!voice,
+        at = voice
+          ? t - voice.start
+          : music
+            ? t - f.musicStart
+            : c
+              ? c.start + local * c.speed
+              : 0;
       if ((!music && id !== c?.asset) || at < 0 || at >= el.duration) {
         if (!el.paused) el.pause();
         continue;
       }
       el.playbackRate = music ? 1 : c!.speed;
       if (media.gain)
-        media.gain.gain.value = music ? f.volume : c!.volume * fade;
+        media.gain.gain.value = voice
+          ? voice.volume
+          : music
+            ? f.volume
+            : c!.volume * fade;
       if (Math.abs(el.currentTime - at) > (play ? 0.16 : 0.028) && !el.seeking)
         el.currentTime = at;
       if (play && el.paused) void el.play().catch(() => {});
@@ -327,6 +345,18 @@ export class Player {
       );
       ctx.restore();
     }
+    const overlay = f.overlay;
+    if (overlay && t >= overlay.start && t < overlay.end) {
+      const image = this.media.get(overlay.asset)?.el;
+      if (image instanceof HTMLImageElement) {
+        const scale =
+          Math.min(w / image.naturalWidth, h / image.naturalHeight) *
+          overlay.size;
+        const width = image.naturalWidth * scale,
+          height = image.naturalHeight * scale;
+        ctx.drawImage(image, (w - width) / 2, (h - height) / 2, width, height);
+      }
+    }
     for (const sub of f.captions)
       if (t >= sub.start && t < sub.end) {
         const px = (sub.size * Math.min(w, h)) / 720;
@@ -353,17 +383,28 @@ export class Player {
 }
 export async function pack(f: Film) {
   const zip = new JSZip();
-  for (const a of f.assets) if (a.file) zip.file(a.id, a.file);
+  const external = (a: Asset) =>
+    f.referenceMedia &&
+    a.file &&
+    (a.file instanceof File || a.linkedSize !== undefined);
+  for (const a of f.assets) if (a.file && !external(a)) zip.file(a.id, a.file);
   zip.file(
     "film.json",
     JSON.stringify({
       ...f,
-      assets: f.assets.map((a) => ({ ...a, file: a.file?.type })),
+      assets: f.assets.map((a) => ({
+        ...a,
+        linkedSize: external(a) ? a.file?.size : undefined,
+        file: external(a) ? undefined : a.file?.type,
+      })),
     }),
   );
   return zip.generateAsync({ type: "blob" });
 }
-export async function unpack(file: File) {
+export async function unpack(
+  file: File,
+  relink?: (names: string[]) => Promise<File[]>,
+) {
   const zip = await JSZip.loadAsync(file),
     f = JSON.parse(await zip.file("film.json")!.async("string")) as Film;
   if (
@@ -373,6 +414,20 @@ export async function unpack(file: File) {
     !["16:9", "9:16", "1:1"].includes(f.ratio)
   )
     throw Error(L("工程格式有误", "Invalid project file format"));
+  const missing = f.assets.filter((a) => a.linkedSize !== undefined);
+  if (missing.length) {
+    const files = (await relink?.(missing.map((a) => a.name))) ?? [];
+    for (const a of missing) {
+      const found = files.filter(
+        (file) => file.name === a.name && file.size === a.linkedSize,
+      );
+      if (found.length !== 1)
+        throw Error(
+          L("缺少或重名的素材 ", "Missing or ambiguous media ") + a.name,
+        );
+      a.file = found[0];
+    }
+  }
   for (const a of f.assets)
     if (typeof a.file === "string")
       a.file = new Blob([await zip.file(a.id)!.async("arraybuffer")], {
@@ -388,4 +443,98 @@ export async function unpack(file: File) {
   )
     throw Error(L("工程时间线无效", "Invalid project timeline"));
   return f;
+}
+
+export function ripple(
+  f: Film,
+  id: string,
+  start?: number,
+  end?: number,
+  linked = true,
+) {
+  const slot = timeline(f).find((x) => x.c.id === id);
+  if (!slot) throw Error("Unknown clip");
+  const c = slot.c,
+    remove = start === undefined && end === undefined;
+  const next = { ...c, start: start ?? c.start, end: end ?? c.end };
+  if (
+    !remove &&
+    (next.end - next.start < 0.08 ||
+      next.start < 0 ||
+      (next.end > (f.assets.find((x) => x.id === c.asset)?.duration ?? 0) &&
+        f.assets.find((x) => x.id === c.asset)?.type !== "image"))
+  )
+    throw Error("Invalid trim points");
+  const delta = remove ? -lengthOf(c) : lengthOf(next) - lengthOf(c);
+  const adjust = (time: number) =>
+    time <= slot.start
+      ? time
+      : time >= slot.end
+        ? time + delta
+        : remove
+          ? slot.start
+          : Math.min(
+              slot.end + delta,
+              Math.max(slot.start, time + (c.start - next.start) / c.speed),
+            );
+  return {
+    ...f,
+    clips: remove
+      ? f.clips.filter((x) => x !== c)
+      : f.clips.map((x) => (x === c ? next : x)),
+    captions: linked
+      ? f.captions
+          .map((v) => ({ ...v, start: adjust(v.start), end: adjust(v.end) }))
+          .filter((v) => v.end > v.start)
+      : f.captions,
+    voice:
+      f.voice && linked
+        ? { ...f.voice, start: adjust(f.voice.start) }
+        : f.voice,
+    overlay:
+      f.overlay && linked
+        ? {
+            ...f.overlay,
+            start: adjust(f.overlay.start),
+            end: adjust(f.overlay.end),
+          }
+        : f.overlay,
+    musicStart: linked ? adjust(f.musicStart) : f.musicStart,
+  };
+}
+export function excerpt(f: Film, from: number, to: number) {
+  const clips = timeline(f)
+    .filter((v) => v.end > from && v.start < to)
+    .map(({ c, start, end }) => ({
+      ...c,
+      start: c.start + Math.max(0, from - start) * c.speed,
+      end: c.end - Math.max(0, end - to) * c.speed,
+    }));
+  return {
+    ...f,
+    clips,
+    voice: f.voice
+      ? {
+          ...f.voice,
+          start: Math.max(0, f.voice.start - from),
+          offset: Math.max(0, from - f.voice.start),
+        }
+      : undefined,
+    overlay: f.overlay
+      ? {
+          ...f.overlay,
+          start: f.overlay.start - from,
+          end: f.overlay.end - from,
+        }
+      : undefined,
+    captions: f.captions
+      .filter((c) => c.end > from && c.start < to)
+      .map((c) => ({
+        ...c,
+        start: Math.max(0, c.start - from),
+        end: Math.min(to, c.end) - from,
+      })),
+    musicStart: Math.max(0, f.musicStart - from),
+    musicOffset: Math.max(0, from - f.musicStart),
+  };
 }

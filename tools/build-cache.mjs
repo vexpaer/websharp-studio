@@ -24,6 +24,7 @@ export function distributionCache(pages, signingKey) {
   const inputs = digest(
     globSync([
       "build.mjs",
+      "LICENSE",
       "package.json",
       "pnpm-lock.yaml",
       "tsconfig.json",

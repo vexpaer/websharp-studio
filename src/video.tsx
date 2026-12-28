@@ -1,3 +1,6 @@
+import { useDisk, openAction, type Target } from "./disk";
+import { useStudio, str, num, action, gesture } from "./studioBridge";
+import { excerpt, ripple } from "./film";
 import { useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -243,13 +246,17 @@ function Video() {
     for (const file of input) {
       const a = await asset(file);
       h.change((x) => ({ ...x, assets: [...x.assets, a] }));
-      add(a);
     }
   }
   function add(a: Asset) {
     stop();
     if (a.type === "audio") {
-      h.change((x) => ({ ...x, music: a.id, musicStart: 0 }));
+      h.change((x) => ({
+        ...x,
+        music: a.id,
+        voice: x.voice?.asset === a.id ? undefined : x.voice,
+        musicStart: 0,
+      }));
       select("music");
       return;
     }
@@ -274,12 +281,14 @@ function Video() {
   }
   function remove() {
     stop();
-    h.change((x) => ({
-      ...x,
-      clips: x.clips.filter((y) => y.id !== id),
-      captions: x.captions.filter((y) => y.id !== id),
-      music: id === "music" ? "" : x.music,
-    }));
+    if (current) h.change(ripple(f, id, undefined, undefined, linked));
+    else
+      h.change((x) => ({
+        ...x,
+        clips: x.clips.filter((y) => y.id !== id),
+        captions: x.captions.filter((y) => y.id !== id),
+        music: id === "music" ? "" : x.music,
+      }));
     select("");
   }
   function move(a: number, b: number) {
@@ -291,20 +300,19 @@ function Video() {
     select(clips[b].id);
     position(clips.slice(0, b).reduce((n, c) => n + lengthOf(c), 0));
   }
-  function split() {
-    const i = spans.findIndex((x) => t > x.start + 0.08 && t < x.end - 0.08);
+  function split(atTime = t) {
+    const i = spans.findIndex(
+      (x) => atTime > x.start + 0.08 && atTime < x.end - 0.08,
+    );
     if (i < 0) {
       notice(
-        L(
-          "请将播放头移到片段中间",
-          "Move the playhead inside a clip to split",
-        ),
+        L("请将播放头移到片段中间", "Move the playhead inside a clip to split"),
       );
       return;
     }
     stop();
     const { c, start } = spans[i],
-      at = c.start + (t - start) * c.speed,
+      at = c.start + (atTime - start) * c.speed,
       clips = [...f.clips],
       second = { ...c, start: at, id: uid() };
     clips.splice(i, 1, { ...c, end: at }, second);
@@ -350,6 +358,132 @@ function Video() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const [linked, link] = useState(true);
+  const disk = useDisk(f, f.title + ".pfilm", [".pfilm"], pack);
+  async function openFilm(file: File, target?: Target) {
+    const film = await unpack(file, (names) =>
+      gesture(
+        tr("重新选择关联素材 · ", "Relink media · ") +
+          names.join(", ").slice(0, 160),
+        () => choose("video/*,image/*,audio/*", true),
+        new AbortController().signal,
+      ),
+    );
+    if (!disk.bind(film, target, file)) throw Error("Saving");
+    stop();
+    h.replace(film);
+    position(0);
+    select(film.clips[0]?.id || "");
+  }
+  function trim(id: string, start?: number, end?: number) {
+    stop();
+    h.change(ripple(f, id, start, end, linked));
+  }
+  async function preview(from: number, to: number, signal: AbortSignal) {
+    if (exporting || to - from < 0.1 || to - from > 30)
+      throw Error("Choose 0.1–30 seconds");
+    const ctrl = new AbortController(),
+      abort = () => ctrl.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    native.current = ctrl;
+    stop();
+    record(true);
+    options(false);
+    try {
+      const blob = await encode(
+        excerpt(f, from, to),
+        w,
+        hgt,
+        ctrl.signal,
+        (n) => position(n + from),
+      );
+      ctrl.signal.throwIfAborted();
+      download(blob, f.title + "-preview.mp4");
+      return { status: "download_requested", bytes: blob.size };
+    } finally {
+      signal.removeEventListener("abort", abort);
+      record(false);
+      native.current = null;
+    }
+  }
+  useStudio("video", {
+    key: h.instance,
+    version: f,
+    ready: h.ready,
+    save: disk.agentSave,
+    read: () => ({
+      assets: f.assets.map(({ file, ...a }) => a),
+      duration,
+      spans,
+      captions: f.captions,
+      music: f.music,
+      voice: f.voice,
+      overlay: f.overlay,
+      selected: id,
+      time: t,
+      exporting,
+      disk: disk.statusKey,
+    }),
+    commands: {
+      openFile: openAction(disk, openFilm),
+      seek: action(
+        "time in seconds",
+        (a) => seek(num(a.time, 0, duration)),
+        "view",
+      ),
+      split: action("time within clip, seconds", (a) => {
+        const time = num(a.time, 0, duration);
+        if (!spans.some((s) => time > s.start + 0.08 && time < s.end - 0.08))
+          throw Error("Choose inside a clip");
+        split(time);
+        position(time);
+      }),
+      move: action("clip id and zero-based index", (a) => {
+        const i = f.clips.findIndex((c) => c.id === a.id);
+        if (i < 0) throw Error("Unknown clip");
+        move(i, Math.floor(num(a.index, 0, f.clips.length - 1)));
+      }),
+      add: action("asset id", (a) => {
+        const asset = f.assets.find((x) => x.id === a.id);
+        if (!asset) throw Error("Unknown asset");
+        add(asset);
+      }),
+      trim: action("clip id, source start and end seconds", (a) =>
+        trim(str(a.id), num(a.start, 0), num(a.end, 0)),
+      ),
+      caption: action("text, start, end, optional existing id", (a) => {
+        const start = num(a.start, 0, duration),
+          end = num(a.end, start + 0.05, duration),
+          old = f.captions.find((v) => v.id === a.id);
+        if (a.id && !old) throw Error("Unknown caption");
+        const caption = {
+          id: uid(),
+          size: 42,
+          color: "#ffffff",
+          y: 80,
+          ...old,
+          start,
+          end,
+          text: str(a.text),
+        };
+        h.change({
+          ...f,
+          captions: old
+            ? f.captions.map((v) => (v === old ? caption : v))
+            : [...f.captions, caption],
+        });
+        select(caption.id);
+        seek(start);
+      }),
+      preview: action(
+        "Export MP4 start..end in seconds, max 30 seconds",
+        (a, signal) =>
+          preview(num(a.start, 0, duration), num(a.end, 0, duration), signal),
+        "disk",
+      ),
+      undo: action("Undo", h.undo),
+    },
+  });
   return (
     <div
       className="shell"
@@ -367,13 +501,11 @@ function Video() {
           <>
             <Files
               accept=".pfilm"
-              open={async (file) => {
-                const film = await unpack(file);
-                stop();
-                h.change(film);
-                position(0);
-                select(film.clips[0]?.id || "");
-              }}
+              open={openFilm}
+              pick={() => disk.pick(openFilm)}
+              pickNative={
+                disk.pickNative ? () => disk.pickNative!(openFilm) : undefined
+              }
               reset={() => {
                 if (
                   confirm(
@@ -384,7 +516,7 @@ function Video() {
                   )
                 ) {
                   stop();
-                  h.change(empty());
+                  if (disk.bind()) h.replace(empty());
                   select("");
                   position(0);
                 }
@@ -393,17 +525,28 @@ function Video() {
                 <>
                   <button
                     onClick={() =>
-                      run(async () =>
-                        download(await pack(f), f.title + ".pfilm"),
-                      )
+                      h.change({ ...f, referenceMedia: !f.referenceMedia })
                     }
                   >
-                    {tr("保存工程与素材", "Save Project & Media")}
+                    {f.referenceMedia
+                      ? tr(
+                          "引用外部素材，点击改为打包",
+                          "Linked media · switch to embedded",
+                        )
+                      : tr(
+                          "打包素材，点击改为仅引用导入文件",
+                          "Embedded media · link source files instead",
+                        )}
+                  </button>
+                  <button
+                    onClick={() => run(async () => await disk.save(true))}
+                  >
+                    {tr("工程另存为…", "Save Project & Media")}
                   </button>
                   <button
                     onClick={() => {
                       stop();
-                      h.change(sample());
+                      if (disk.bind()) h.replace(sample());
                       select("");
                       position(0.85);
                     }}
@@ -413,6 +556,12 @@ function Video() {
                 </>
               }
             />
+            <button
+              title={disk.filename || "Ctrl+S"}
+              onClick={() => void disk.save()}
+            >
+              {tr("保存", "Save")} · {disk.status}
+            </button>
             <History history={h} />
           </>
         }
@@ -489,19 +638,51 @@ function Video() {
                   </div>
                   <span>{a.name}</span>
                 </button>
-                {!f.clips.some((c) => c.asset === a.id) && f.music !== a.id && (
-                  <Icon
-                    label={tr("移除素材", "Remove Media")}
+                {a.type === "audio" && a.id !== f.music && (
+                  <button
                     onClick={() =>
                       h.change({
                         ...f,
-                        assets: f.assets.filter((x) => x !== a),
+                        voice: { asset: a.id, start: t, volume: 1 },
                       })
                     }
                   >
-                    <X />
-                  </Icon>
+                    {tr("设为旁白", "Voiceover")}
+                  </button>
                 )}
+                {a.type === "image" && duration > t && (
+                  <button
+                    onClick={() =>
+                      h.change({
+                        ...f,
+                        overlay: {
+                          asset: a.id,
+                          start: t,
+                          end: Math.min(duration, t + 3),
+                          size: 0.5,
+                        },
+                      })
+                    }
+                  >
+                    {tr("叠加图片", "Overlay")}
+                  </button>
+                )}
+                {!f.clips.some((c) => c.asset === a.id) &&
+                  f.music !== a.id &&
+                  f.voice?.asset !== a.id &&
+                  f.overlay?.asset !== a.id && (
+                    <Icon
+                      label={tr("移除素材", "Remove Media")}
+                      onClick={() =>
+                        h.change({
+                          ...f,
+                          assets: f.assets.filter((x) => x !== a),
+                        })
+                      }
+                    >
+                      <X />
+                    </Icon>
+                  )}
               </div>
             ))}
           </div>
@@ -534,7 +715,10 @@ function Video() {
               {time(t)} <small>／ {time(duration)}</small>
             </span>
             <div className="line">
-              <Icon label={tr("回到开头", "Jump to Start")} onClick={() => seek(0)}>
+              <Icon
+                label={tr("回到开头", "Jump to Start")}
+                onClick={() => seek(0)}
+              >
                 <SkipBack />
               </Icon>
               <Icon
@@ -588,7 +772,7 @@ function Video() {
                 step={0.01}
                 value={c.start}
                 change={(start) => {
-                  patch({ start });
+                  trim(id, start, c.end);
                   seek(current!.start);
                 }}
                 unit="s"
@@ -599,7 +783,7 @@ function Video() {
                 max={picked.duration}
                 step={0.01}
                 value={c.end}
-                change={(end) => patch({ end })}
+                change={(end) => trim(id, c.start, end)}
                 unit="s"
               />
               <Range
@@ -751,7 +935,7 @@ function Video() {
           <Icon
             label={tr("分割 (S)", "Split (S)")}
             disabled={!duration}
-            onClick={split}
+            onClick={() => split()}
           >
             <Scissors />
           </Icon>
@@ -800,6 +984,65 @@ function Video() {
             onChange={(e) => scale(+e.target.value)}
           />
         </div>
+        <div
+          className="line"
+          style={{ fontSize: 12, overflowX: "auto", paddingInline: 10 }}
+        >
+          {f.voice && (
+            <>
+              <label>
+                {tr("旁白音量", "Voice")}{" "}
+                <input
+                  type="range"
+                  min="0"
+                  max="2"
+                  step=".05"
+                  value={f.voice.volume}
+                  onChange={(e) =>
+                    h.change({
+                      ...f,
+                      voice: { ...f.voice!, volume: +e.target.value },
+                    })
+                  }
+                />
+              </label>
+              <button onClick={() => h.change({ ...f, voice: undefined })}>
+                ×
+              </button>
+            </>
+          )}
+          {f.overlay && (
+            <>
+              <label>
+                {tr("叠图比例", "Overlay")}{" "}
+                <input
+                  type="range"
+                  min=".1"
+                  max="1"
+                  step=".05"
+                  value={f.overlay.size}
+                  onChange={(e) =>
+                    h.change({
+                      ...f,
+                      overlay: { ...f.overlay!, size: +e.target.value },
+                    })
+                  }
+                />
+              </label>
+              <button onClick={() => h.change({ ...f, overlay: undefined })}>
+                ×
+              </button>
+            </>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={linked}
+              onChange={(e) => link(e.target.checked)}
+            />
+            {tr("修剪时同步字幕和音乐", "Ripple captions and music")}
+          </label>
+        </div>
         <Timeline
           f={f}
           player={player.current}
@@ -809,10 +1052,14 @@ function Video() {
           seek={seek}
           select={select}
           move={move}
+          trim={trim}
         />
       </div>
       {dialog && (
-        <Dialog title={tr("导出影片", "Export Video")} close={() => options(false)}>
+        <Dialog
+          title={tr("导出影片", "Export Video")}
+          close={() => options(false)}
+        >
           <p>
             {f.title} · {time(duration)} · 30 fps
           </p>
@@ -832,6 +1079,19 @@ function Video() {
               "Frame-by-frame MP4 export. If unsupported on this device, use Realtime Record and keep this tab in the foreground.",
             )}
           </p>
+          <button
+            onClick={() =>
+              run(() =>
+                preview(
+                  t,
+                  Math.min(duration, t + 5),
+                  new AbortController().signal,
+                ),
+              )
+            }
+          >
+            {tr("从当前位置试导 5 秒", "Test next 5 seconds")}
+          </button>
           <button className="primary" onClick={() => run(exportMp4)}>
             {tr("开始导出", "Start Export")}
           </button>

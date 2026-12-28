@@ -1,19 +1,70 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { Type, Film as Reel, Music } from "lucide-react";
-import {
-  type Film,
-  type Player,
-  lengthOf,
-  timeline,
-  time,
-  waveform,
-} from "./film";
-export function Thumb({ player, id }: { player: Player | null; id: string }) {
+import { type Film, type Player, lengthOf, timeline, time } from "./film";
+function Wave({ file }: { file: Blob }) {
+  const [peaks, set] = useState<number[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (file.size < 128 * 1024 * 1024)
+      file
+        .arrayBuffer()
+        .then((buffer) =>
+          new OfflineAudioContext(1, 1, 12000).decodeAudioData(buffer),
+        )
+        .then((audio) => {
+          if (!live) return;
+          const values = audio.getChannelData(0),
+            step = Math.ceil(values.length / 140);
+          const raw = Array.from({ length: 140 }, (_, i) => {
+            let peak = 0;
+            for (
+              let j = i * step;
+              j < Math.min(values.length, (i + 1) * step);
+              j++
+            )
+              peak = Math.max(peak, Math.abs(values[j]));
+            return peak;
+          });
+          const high = Math.max(0.001, ...raw);
+          set(raw.map((v) => v / high));
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [file]);
+  return (
+    <div className="wave">
+      {peaks.map((v, i) => (
+        <i key={i} style={{ height: v * 100 + "%" }} />
+      ))}
+    </div>
+  );
+}
+export function Thumb({
+  player,
+  id,
+  at,
+}: {
+  player: Player | null;
+  id: string;
+  at?: number;
+}) {
   const m = player?.media.get(id);
   if (!m) return null;
   if (m.el instanceof HTMLAudioElement) return <Music />;
   if (m.el instanceof HTMLVideoElement)
-    return <video muted src={m.url} preload="metadata" />;
+    return (
+      <video
+        muted
+        src={m.url}
+        preload="metadata"
+        ref={(v) => {
+          if (v && at !== undefined && Math.abs(v.currentTime - at) > 0.01)
+            v.currentTime = at;
+        }}
+      />
+    );
   return <img src={m.url} draggable={false} />;
 }
 type Props = {
@@ -24,6 +75,7 @@ type Props = {
   id: string;
   seek: (n: number) => void;
   select: (id: string) => void;
+  trim: (id: string, start: number, end: number) => void;
   move: (a: number, b: number) => void;
 };
 export function Timeline({
@@ -35,6 +87,7 @@ export function Timeline({
   seek,
   select,
   move,
+  trim,
 }: Props) {
   const spans = timeline(f),
     duration = spans.at(-1)?.end || 0,
@@ -117,8 +170,64 @@ export function Timeline({
               >
                 {Array.from({ length: 7 }, (_, k) => (
                   <div key={k}>
-                    <Thumb player={player} id={c.asset} />
+                    <Thumb
+                      player={player}
+                      id={c.asset}
+                      at={c.start + ((c.end - c.start) * (k + 0.5)) / 7}
+                    />
                   </div>
+                ))}
+                {(["start", "end"] as const).map((edge) => (
+                  <b
+                    key={edge}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      [edge === "start" ? "left" : "right"]: 0,
+                      width: 8,
+                      zIndex: 4,
+                      cursor: "ew-resize",
+                      background: "#ffffff4a",
+                      touchAction: "none",
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const node = e.currentTarget,
+                        rect = node.parentElement!.getBoundingClientRect(),
+                        x = e.clientX;
+                      node.setPointerCapture(e.pointerId);
+                      node.onpointermove = (ev) =>
+                        (node.style.transform =
+                          "translateX(" + (ev.clientX - x) + "px)");
+                      node.onpointerup = (ev) => {
+                        node.style.transform = "";
+                        const delta =
+                          ((ev.clientX - x) * (c.end - c.start)) / rect.width;
+                        const max =
+                          f.assets.find((a) => a.id === c.asset)?.duration ||
+                          c.end;
+                        trim(
+                          c.id,
+                          edge === "start"
+                            ? Math.min(
+                                c.end - 0.1,
+                                Math.max(0, c.start + delta),
+                              )
+                            : c.start,
+                          edge === "end"
+                            ? Math.max(
+                                c.start + 0.1,
+                                Math.min(max, c.end + delta),
+                              )
+                            : c.end,
+                        );
+                      };
+                      node.onpointercancel = () => (node.style.transform = "");
+                    }}
+                  />
                 ))}
                 <span>
                   {f.assets.find((a) => a.id === c.asset)?.name}　
@@ -135,14 +244,7 @@ export function Timeline({
                 onClick={() => select("music")}
               >
                 {track.name}
-                {(track.name === "潮汐 · 原创配乐" ||
-                  track.name === "Tide · Ambient Score") && (
-                  <div className="wave">
-                    {waveform.map((v, i) => (
-                      <i key={i} style={{ height: v * 100 + "%" }} />
-                    ))}
-                  </div>
-                )}
+                {track.file && <Wave file={track.file} />}
               </button>
             )}
           </div>

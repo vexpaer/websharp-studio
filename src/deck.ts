@@ -17,9 +17,23 @@ export type Item = {
   align: "left" | "center" | "right";
   value: string;
   rotate: number;
+  fit?: boolean;
+  fx?: number;
+  fy?: number;
+  group?: string;
+  sourceIndex?: number;
 };
 export type Slide = { id: string; bg: string; items: Item[]; notes: string };
-export type Deck = { title: string; slides: Slide[] };
+export type Deck = {
+  title: string;
+  slides: Slide[];
+  source?: {
+    bytes: ArrayBuffer;
+    sx: number;
+    sy: number;
+    pages: { path: string; notes?: string; original: Slide }[];
+  };
+};
 export function shape(
   kind: Item["kind"],
   x: number,
@@ -70,9 +84,23 @@ export function starter(): Deck {
     slides: [
       slide("#233044", [
         img(0),
-        txt(L("去看海的路上", "Journey to the Coast"), 86, 114, 940, 90, "#ffffff", true),
+        txt(
+          L("去看海的路上", "Journey to the Coast"),
+          86,
+          114,
+          940,
+          90,
+          "#ffffff",
+          true,
+        ),
         txt("A JOURNEY TO THE COAST", 94, 258, 660, 26),
-        txt(L("十月  /  东岸手记", "October  /  East Shore Notes"), 94, 596, 860, 23),
+        txt(
+          L("十月  /  东岸手记", "October  /  East Shore Notes"),
+          94,
+          596,
+          860,
+          23,
+        ),
       ]),
       slide("#f7f5ef", [
         img(1, 650, 0, 630, 720),
@@ -92,20 +120,53 @@ export function starter(): Deck {
         ),
       ]),
       slide("#19363d", [
-        txt(L("从清晨到日落", "From Dawn to Dusk"), 72, 70, 1040, 56, "#ffffff", true),
-        ...[L("薄雾", "Mist"), L("暮色", "Dusk"), L("月升", "Moonrise")].flatMap((a, i) => [
+        txt(
+          L("从清晨到日落", "From Dawn to Dusk"),
+          72,
+          70,
+          1040,
+          56,
+          "#ffffff",
+          true,
+        ),
+        ...[
+          L("薄雾", "Mist"),
+          L("暮色", "Dusk"),
+          L("月升", "Moonrise"),
+        ].flatMap((a, i) => [
           img([1, 0, 2][i], 74 + i * 388, 220, 356, 274),
           txt(a, 76 + i * 388, 524, 340, 32),
         ]),
       ]),
       slide("#182242", [
         img(2),
-        txt(L("下一站，沿岸向北。", "Next stop, north along the shore."), 80, 130, 1150, 69, "#ffffff", true),
+        txt(
+          L("下一站，沿岸向北。", "Next stop, north along the shore."),
+          80,
+          130,
+          1150,
+          69,
+          "#ffffff",
+          true,
+        ),
       ]),
     ],
   };
 }
 export async function exportDeck(deck: Deck) {
+  if (deck.source) {
+    const saved = await patchDeck(deck, deck.source);
+    if (saved) return saved;
+    if (
+      !confirm(
+        L(
+          "本次结构修改需要重建 PPTX，部分高级对象可能丢失。确认继续？",
+          "This change needs a rebuild and may discard unsupported objects. Continue?",
+        ),
+      )
+    )
+      throw new DOMException("Cancelled", "AbortError");
+  }
   const ppt = new pptxgen();
   ppt.layout = "LAYOUT_WIDE";
   ppt.title = deck.title;
@@ -144,11 +205,14 @@ export async function exportDeck(deck: Deck) {
         const c = document.createElement("canvas");
         c.width = it.w * 1.5;
         c.height = it.h * 1.5;
-        const z = Math.max(c.width / image.width, c.height / image.height);
+        const z = (it.fit ? Math.min : Math.max)(
+          c.width / image.width,
+          c.height / image.height,
+        );
         c.getContext("2d")!.drawImage(
           image,
-          (c.width - image.width * z) / 2,
-          (c.height - image.height * z) / 2,
+          (c.width - image.width * z) * ((it.fx ?? 50) / 100),
+          (c.height - image.height * z) * ((it.fy ?? 50) / 100),
           image.width * z,
           image.height * z,
         );
@@ -163,7 +227,8 @@ export async function exportDeck(deck: Deck) {
   return (await ppt.write({ outputType: "blob" })) as Blob;
 }
 export async function importDeck(file: File): Promise<Deck> {
-  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const bytes = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(bytes);
   async function xml(path: string) {
     return new DOMParser().parseFromString(
       (await zip.file(path)?.async("string")) || "<root/>",
@@ -184,15 +249,38 @@ export async function importDeck(file: File): Promise<Deck> {
   const sx = 1280 / Number(attr(sz, "cx", "12192000")),
     sy = 720 / Number(attr(sz, "cy", "6858000"));
   const slides: Slide[] = [];
-  const paths = Object.keys(zip.files)
-    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const pages: NonNullable<Deck["source"]>["pages"] = [];
+  const refs = all(
+    await xml("ppt/_rels/presentation.xml.rels"),
+    "Relationship",
+  );
+  const order = all(pres, "sldId");
+  const paths = order.length
+    ? order.map((node) => {
+        const target = attr(
+          refs.find((r) => attr(r, "Id") === attr(node, "r:id")),
+          "Target",
+        );
+        const path = new URL(
+          target,
+          "https://package.invalid/ppt/",
+        ).pathname.slice(1);
+        if (!target || !zip.file(path))
+          throw Error(L("幻灯片关系缺失", "Missing slide relationship"));
+        return path;
+      })
+    : Object.keys(zip.files)
+        .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   for (const path of paths) {
     const doc = await xml(path),
       page = slide(readColor(one(doc, "bg"), "#ffffff")),
       name = path.split("/").pop();
+    const folder = path.slice(0, path.lastIndexOf("/") + 1);
+    const resolvePart = (relative: string) =>
+      new URL(relative, "https://package.invalid/" + folder).pathname.slice(1);
     const relationships = all(
-      await xml("ppt/slides/_rels/" + name + ".rels"),
+      await xml(folder + "_rels/" + name + ".rels"),
       "Relationship",
     );
     const rel = (id: string) =>
@@ -202,7 +290,7 @@ export async function importDeck(file: File): Promise<Deck> {
       );
     const tree = one(doc, "spTree");
     if (!tree) continue;
-    for (const el of tree.children) {
+    for (const [sourceIndex, el] of [...tree.children].entries()) {
       if (!["pic", "sp"].includes(el.localName)) continue;
       const tr = one(el, "xfrm");
       if (!tr) continue;
@@ -238,15 +326,13 @@ export async function importDeck(file: File): Promise<Deck> {
         +attr(style, "sz", "2400") / 75,
         attr(style, "b") === "1",
       );
+      it.sourceIndex = sourceIndex;
       it.rotate = +attr(tr, "rot") / 60000;
       it.italic = attr(style, "i") === "1";
       it.align =
         alignment === "ctr" ? "center" : alignment === "r" ? "right" : "left";
       if (it.kind === "image") {
-        const target = rel(attr(one(el, "blip"), "r:embed")).replace(
-          /^\.\.\//,
-          "ppt/",
-        );
+        const target = resolvePart(rel(attr(one(el, "blip"), "r:embed")));
         const ext = target.split(".").pop()?.toLowerCase();
         if (
           !ext ||
@@ -266,15 +352,180 @@ export async function importDeck(file: File): Promise<Deck> {
       attr(x, "Type").endsWith("/notesSlide"),
     );
     if (notes) {
-      const note = await xml(attr(notes, "Target").replace(/^\.\.\//, "ppt/"));
+      const note = await xml(resolvePart(attr(notes, "Target")));
       page.notes = all(note, "sp")
         .filter((el) => attr(one(el, "ph"), "type") === "body")
         .flatMap((el) => all(el, "t").map((t) => t.textContent))
         .join("\n");
     }
+    pages.push({
+      path,
+      notes: notes ? resolvePart(attr(notes, "Target")) : undefined,
+      original: page,
+    });
     slides.push(page);
   }
   if (!slides.length)
     throw Error(L("未找到可编辑的幻灯片", "No editable slides found"));
-  return { title: file.name.replace(/\.pptx$/i, ""), slides };
+  return {
+    title: file.name.replace(/\.pptx$/i, ""),
+    slides,
+    source: { bytes, pages, sx, sy },
+  };
+}
+
+// Preserve untouched parts and slide relationships, including unsupported objects.
+async function patchDeck(
+  deck: Deck,
+  src: NonNullable<Deck["source"]>,
+): Promise<Blob | null> {
+  if (deck.slides.length !== src.pages.length) return null;
+  const zip = await JSZip.loadAsync(src.bytes);
+  const load = async (path: string) =>
+    new DOMParser().parseFromString(
+      await zip.file(path)!.async("string"),
+      "application/xml",
+    );
+  const save = (path: string, x: Document) =>
+    zip.file(path, new XMLSerializer().serializeToString(x));
+  const all = (el: Document | Element, name: string) =>
+    Array.from(el.getElementsByTagNameNS("*", name));
+  const one = (el: Document | Element, name: string) => all(el, name)[0];
+  function text(el: Element, value: string) {
+    const ts = all(el, "t");
+    if (!ts.length) {
+      const p = one(el, "p");
+      if (!p) return false;
+      const ns = "http://schemas.openxmlformats.org/drawingml/2006/main";
+      const run = p.ownerDocument.createElementNS(ns, "a:r"),
+        t = p.ownerDocument.createElementNS(ns, "a:t");
+      run.append(t);
+      p.insertBefore(run, one(p, "endParaRPr") ?? null);
+    }
+    const lines = value.split("\n");
+    if (lines.length > 1 && lines.length !== all(el, "p").length) return false;
+    for (const [i, p] of all(el, "p").entries()) {
+      const runs = all(p, "t");
+      if (!runs.length && lines[i]) return false;
+      for (const [j, t] of runs.entries())
+        t.textContent = j === 0 ? lines[i] || "" : "";
+    }
+    return true;
+  }
+  const index = src.pages.map((s) => s.original.id);
+  if (deck.slides.some((s) => !index.includes(s.id))) return null;
+  if (deck.slides.some((s, i) => s.id !== index[i])) {
+    const path = "ppt/presentation.xml",
+      doc = await load(path),
+      list = one(doc, "sldIdLst"),
+      nodes = all(list, "sldId");
+    for (const s of deck.slides) list.append(nodes[index.indexOf(s.id)]);
+    save(path, doc);
+  }
+  for (const page of deck.slides) {
+    const { path, notes, original } = src.pages[index.indexOf(page.id)];
+    if (JSON.stringify(page) === JSON.stringify(original)) continue;
+    if (page.bg !== original.bg) return null;
+    if (page.notes !== original.notes) {
+      if (!notes || !zip.file(notes)) return null;
+      const xml = await load(notes),
+        body = all(xml, "sp").find(
+          (el) => one(el, "ph")?.getAttribute("type") === "body",
+        );
+      if (!body || !text(body, page.notes)) return null;
+      save(notes, xml);
+    }
+    const doc = await load(path),
+      tree = one(doc, "spTree"),
+      children = [...tree.children];
+    const before = original.items.filter((x) =>
+      page.items.some((y) => y.id === x.id),
+    );
+    if (before.some((x, i) => x.id !== page.items[i]?.id)) return null;
+    for (const old of original.items) {
+      const it = page.items.find((i) => i.id === old.id);
+      const el = children[old.sourceIndex!];
+      if (!it) {
+        el.remove();
+        continue;
+      }
+      if (
+        it.kind !== old.kind ||
+        it.fit !== old.fit ||
+        it.fx !== old.fx ||
+        it.fy !== old.fy ||
+        it.color !== old.color ||
+        it.align !== old.align
+      )
+        return null;
+      if (it.value !== old.value && (it.kind !== "text" || !text(el, it.value)))
+        return null;
+      const tr = one(el, "xfrm"),
+        off = one(tr, "off"),
+        ext = one(tr, "ext");
+      if (it.x !== old.x)
+        off.setAttribute("x", String(Math.round(it.x / src.sx)));
+      if (it.y !== old.y)
+        off.setAttribute("y", String(Math.round(it.y / src.sy)));
+      if (it.w !== old.w)
+        ext.setAttribute("cx", String(Math.round(it.w / src.sx)));
+      if (it.h !== old.h)
+        ext.setAttribute("cy", String(Math.round(it.h / src.sy)));
+      if (it.rotate !== old.rotate)
+        tr.setAttribute("rot", String(Math.round(it.rotate * 60000)));
+      if (
+        it.bold !== old.bold ||
+        it.size !== old.size ||
+        it.italic !== old.italic
+      ) {
+        const styles = all(el, "rPr");
+        if (!styles.length) return null;
+        for (const style of styles) {
+          if (it.bold !== old.bold)
+            style.setAttribute("b", it.bold ? "1" : "0");
+          if (it.italic !== old.italic)
+            style.setAttribute("i", it.italic ? "1" : "0");
+          if (it.size !== old.size)
+            style.setAttribute("sz", String(Math.round(it.size * 75)));
+        }
+      }
+    }
+    const added = page.items.slice(before.length);
+    if (added.length) {
+      if (added.some((x) => x.kind === "image")) return null;
+      const scaleX = 1 / (9525 * src.sx),
+        scaleY = 1 / (9525 * src.sy);
+      const tmp = await exportDeck({
+        title: "Added",
+        slides: [
+          slide(
+            "#ffffff",
+            added.map((it) => ({
+              ...it,
+              x: it.x * scaleX,
+              y: it.y * scaleY,
+              w: it.w * scaleX,
+              h: it.h * scaleY,
+            })),
+          ),
+        ],
+      });
+      const part = await JSZip.loadAsync(await tmp.arrayBuffer());
+      const newXml = new DOMParser().parseFromString(
+        await part.file("ppt/slides/slide1.xml")!.async("string"),
+        "application/xml",
+      );
+      let next =
+        Math.max(
+          1,
+          ...all(tree, "cNvPr").map((x) => Number(x.getAttribute("id"))),
+        ) + 1;
+      for (const shape of all(newXml, "sp")) {
+        one(shape, "cNvPr").setAttribute("id", String(next++));
+        tree.append(doc.importNode(shape, true));
+      }
+    }
+    save(path, doc);
+  }
+  return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }

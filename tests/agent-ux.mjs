@@ -583,6 +583,7 @@ try {
     viewport: { width: 1400, height: 880 },
     locale: "en-US",
   });
+  pnCtx.on("dialog",d=>d.accept());
   const pnPage = await pnCtx.newPage();
   pnPage.setDefaultTimeout(7000);
   pnPage.on("pageerror", (e) => errors.push(e.message));
@@ -612,6 +613,7 @@ try {
     pnPage.locator(".pnSendAgentTop").click(),
   ]);
   await agentPopup.locator(".composer textarea").waitFor();
+  await agentPopup.waitForFunction(()=>document.querySelector(".composer textarea")?.value.includes("Rust2026"),null,{timeout:8000});
   const handedVal = await agentPopup.locator(".composer textarea").inputValue();
   assert(
     handedVal.includes("Rust2026"),

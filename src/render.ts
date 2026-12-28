@@ -87,7 +87,7 @@ export async function render(
         !a.file ||
         a.type === "image" ||
         !(
-          film.music === a.id ||
+          film.music === a.id ||film.voice?.asset===a.id||
           film.clips.some((c) => c.asset === a.id && c.volume > 0)
         )
       )
@@ -172,6 +172,7 @@ export async function render(
     }
     for (const { c, start } of spans)
       audio(c.asset, start, c.start, c.end, c.speed, c.volume, c.fade);
+    if(film.voice)audio(film.voice.asset,film.voice.start,0,duration,1,film.voice.volume);
     if (film.music)
       audio(film.music, film.musicStart, 0, duration, 1, film.volume);
     args.push("-map", "0:v:0");
