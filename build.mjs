@@ -1,6 +1,12 @@
 import { distributionCache } from "./tools/build-cache.mjs";
 import { bundle, html } from "./tools/bundle.mjs";
-import { writeFileSync, mkdirSync, readFileSync, copyFileSync } from "node:fs";
+import {
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  copyFileSync,
+} from "node:fs";
 import JSZip from "jszip";
 import { execFileSync } from "node:child_process";
 
@@ -12,12 +18,14 @@ const apps = [
   "code",
   "illustrator",
   "prompts",
-  "quest",
   "video",
   "word",
   "ppt",
 ];
 
+for (const dir of ["dist/pages", "dist/examples", "release/WebSharp-Studio"])
+  for (const ext of ["html", "js", "css"])
+    rmSync(dir + "/quest." + ext, { force: true });
 const cache = distributionCache(["index", "privacy", ...apps],signingKey);
 if(process.argv.includes("--dev") && cache?.current) {
   console.log("Studio build verified. All outputs are up to date.");
@@ -71,13 +79,18 @@ buildSingleHtml(
   html("index", "index", "zh-CN", {
     title: "Web# Studio · Standalone Local Web Apps",
     description:
-      "Eight standalone single-file HTML applications powered by Web# local runtime — Agent, Code, Illustrator, Prompt Notebook, Permission Quest, Video, Word, and Slides.",
+      "Seven standalone single-file HTML applications powered by Web# local runtime — Agent, Code, Illustrator, Prompt Notebook, Video, Word, and Slides.",
   }),
 );
 
-await bundle("src/privacy.ts","dist/examples","privacy","StudioPrivacy");
-writeFileSync("dist/examples/privacy.css","");
-buildSingleHtml("privacy",readFileSync("src/privacy.html","utf8").replace("</body>",'<script src="privacy.js"></script></body>'));
+await bundle("src/privacy.ts", "dist/examples", "privacy", "StudioPrivacy");
+
+buildSingleHtml(
+  "privacy",
+  readFileSync("src/privacy.html", "utf8")
+    .replace("</head>", '<link rel="stylesheet" href="privacy.css"></head>')
+    .replace("</body>", '<script src="privacy.js"></script></body>'),
+);
 studio.file("README.md", readFileSync("docs/studio.md"));
 studio.file("LICENSE", readFileSync("LICENSE"));
 studio.file("tools/studio-mcp.mjs", readFileSync("tools/studio-mcp.mjs"));

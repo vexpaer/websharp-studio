@@ -5,7 +5,7 @@
 官方单文件 HTML 应用套件，基于 **[Web#](https://github.com/vexpaer/WebSharp)** 本地运行时底座构建。  
 每一个应用都打包为**零 CDN、双击即可离线运行**的单个 `.html` 文件，并支持根据系统语言自动切换简体中文 / English。
 
-## 应用矩阵（8 个单文件 HTML 应用）
+## 应用矩阵（7 个单文件 HTML 应用）
 
 | 应用 | 文件名 | 纯浏览器内可用 | 连接 Web# 本机运行时后 |
 | --- | --- | --- | --- |
@@ -13,10 +13,11 @@
 | **Code** | `code.html` | 多标签编辑、命令面板、查找替换、JS / HTML 实时预览 | 打开本机目录树、原路径 `Ctrl+S` 写回、交互式 ConPTY/PTY 终端 |
 | **Illustrator** | `illustrator.html` | 贝塞尔钢笔、锚点控制柄、铅笔/形状/文字、线性与径向渐变、图层树、标尺吸附、SVG / 2x PNG / `.wai.json` | 从本机打开与导出矢量工程及图片 |
 | **Prompts** | `prompts.html` | 分组与标签、单模板与多角色块、`{{变量:默认值}}` 实时调试与预设、版本快照与行级 Diff、一键发给 Agent | 同步保存 / 载入本机文件夹 JSON 提示词库 |
-| **Permission Quest（权限试炼）** | `quest.html` | 60fps Canvas 互动小游戏 + 实时 `probe()` 检测与权限遥测面板 | 5 关交互式体验：`app` 私有目录、`selection:*` 最小选区、OS 内核沙箱防御、`proc`/`network`/`artifact` 授权、实时撤销降级 |
 | **Video** | `video.html` | 素材导入、时间轴剪辑、分割、变速、调色、字幕、配乐、WebCodecs MP4 / 实时录制 | 调用本机 FFmpeg 逐帧渲染 H.264 / AAC MP4 |
 | **Word** | `word.html` | 富文本、大纲、表格、查找替换、DOCX / HTML / TXT / 打印 PDF | 本机目录读取与导出 |
 | **Slides** | `ppt.html` | 多页幻灯片、形状/图片/图层、演讲者备注、全屏放映、PPTX 读写与 `Ctrl+S` 原地保存 | 本机目录读取与写回 |
+
+首页的「项目工具」支持目录清单、多文件打开、Office 图片关联、项目迁移与批量导出。各应用通过顶栏「工具」使用编辑和审阅功能。隐私页提供「数据与权限」。详见[各页操作和格式支持范围](docs/studio.md#项目和编辑工具)。
 
 ## 授权范围
 
@@ -47,7 +48,7 @@ pnpm build
 
 离线分发包含以下文件。
 
-- `release/WebSharp-Studio/*.html`（全部 8 个零 CDN 单文件 HTML + 门户 `index.html`）
+- `release/WebSharp-Studio/*.html`（全部 7 个零 CDN 单文件 HTML + 门户 `index.html`）
 - `release/WebSharp-Studio.zip`
 
 运行 Playwright 端到端测试：

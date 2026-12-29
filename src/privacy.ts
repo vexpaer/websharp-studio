@@ -1,4 +1,11 @@
-import { install, action, str, getConnection, onConnectionChange } from "./studioBridge";
+import { mountPrivacy } from "./privacyTools";
+import {
+  install,
+  action,
+  str,
+  getConnection,
+  onConnectionChange,
+} from "./studioBridge";
 import { get, keys, del } from "idb-keyval";
 import { pack, type Film } from "./film";
 const headings = document.querySelectorAll("article h2");
@@ -47,7 +54,11 @@ async function refresh() {
         name +
         ".html" +
         (key.split(".")[3] ? "#draft=" + key.split(".")[3] : "");
-      link.textContent = name + " · " + (zh ? "打开草稿" : "Open draft");
+      link.textContent =
+        name +
+        (key.split(".")[3] ? " · " + key.split(".")[3].slice(0, 8) : "") +
+        " · " +
+        (zh ? "打开草稿" : "Open draft");
       p.append(link);
       function button(title: string, fn: () => Promise<void>) {
         const b = document.createElement("button");
@@ -64,10 +75,12 @@ async function refresh() {
             ? await pack({ ...(data as Film), referenceMedia: false })
             : new Blob(
                 [
-                  JSON.stringify(data, (_, v) =>
-                    v instanceof ArrayBuffer
-                      ? { bytes: Array.from(new Uint8Array(v)) }
-                      : v,
+                  JSON.stringify(
+                    { format: "StudioDraft", version: 1, app: name, data },
+                    (_, v) =>
+                      v instanceof ArrayBuffer
+                        ? { bytes: Array.from(new Uint8Array(v)) }
+                        : v,
                   ),
                 ],
                 { type: "application/json" },
@@ -120,10 +133,14 @@ const pair = document.querySelector<HTMLButtonElement>("#pair")!;
 const resume = document.createElement("button");
 resume.textContent = "恢复 Agent · Resume";
 resume.hidden = true;
-pair.before(resume);
+const host = document.createElement("span");
+pair.before(host, resume);
+mountPrivacy(host, refresh);
 onConnectionChange(() => {
   const connection = getConnection();
-  pair.textContent = connection ? "断开 Agent · Disconnect" : "连接 Agent · Pair";
+  pair.textContent = connection
+    ? "断开 Agent · Disconnect"
+    : "连接 Agent · Pair";
   resume.hidden = !connection?.resume;
   resume.onclick = connection?.resume ?? null;
 });

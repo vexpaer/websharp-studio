@@ -1,3 +1,5 @@
+import { Tools } from "./actions";
+import { useVideoTools } from "./videoTools";
 import { useDisk, openAction, type Target } from "./disk";
 import { useStudio, str, num, action, gesture } from "./studioBridge";
 import { excerpt, ripple } from "./film";
@@ -98,7 +100,7 @@ function Video() {
     let alive = true;
     run(async () => {
       const p = player.current!;
-      await p.sync(f);
+      await p.sync(f, true);
       if (!alive) return;
       for (const m of p.media.values())
         if (m.el instanceof HTMLVideoElement)
@@ -108,7 +110,7 @@ function Video() {
     return () => {
       alive = false;
     };
-  }, [h.ready, f.assets]);
+  }, [h.ready, f.assets, f.layers]);
   useEffect(() => {
     if (!playing && !exporting) player.current?.draw(f, t, false);
   }, [version, t, f, playing, quality, exporting]);
@@ -127,7 +129,24 @@ function Video() {
     if (t > duration && !playing) position(duration);
     if (!id && h.ready && f.clips.length) select(f.clips[0].id);
   }, [duration, h.ready]);
+  function requireSources() {
+    const missing = f.assets.filter(
+      (a) =>
+        a.missing &&
+        (a.id === f.music ||
+          f.voice?.asset === a.id ||
+          f.overlay?.asset === a.id ||
+          f.layers?.some((l) => l.asset === a.id) ||
+          f.clips.some((c) => c.asset === a.id)),
+    );
+    if (missing.length)
+      throw Error(
+        L("请先重连素材 · ", "Relink missing media · ") +
+          missing.map((a) => a.name).join(", "),
+      );
+  }
   async function nativeRender() {
+    requireSources();
     if (!rt) return;
     const ctrl = new AbortController();
     native.current = ctrl;
@@ -143,6 +162,7 @@ function Video() {
     }
   }
   async function exportMp4() {
+    requireSources();
     const ctrl = new AbortController();
     native.current = ctrl;
     record(true);
@@ -163,8 +183,9 @@ function Video() {
       return;
     }
     const p = player.current!;
+    if (render) requireSources();
+    await p.sync(f, !render);
     await p.unlock();
-    await p.sync(f);
     const from = render || t >= duration - 0.01 ? 0 : t;
     p.draw(f, from, false);
     await Promise.all(
@@ -380,6 +401,7 @@ function Video() {
     h.change(ripple(f, id, start, end, linked));
   }
   async function preview(from: number, to: number, signal: AbortSignal) {
+    requireSources();
     if (exporting || to - from < 0.1 || to - from > 30)
       throw Error("Choose 0.1–30 seconds");
     const ctrl = new AbortController(),
@@ -406,25 +428,33 @@ function Video() {
       native.current = null;
     }
   }
+  const more = useVideoTools(f, h.change, duration, t, String(h.instance));
   useStudio("video", {
+    checkpoint: () => f,
+    restore: (state) => h.change(state as typeof f),
+    preview: () => document.querySelector("canvas"),
+
     key: h.instance,
     version: f,
     ready: h.ready,
     save: disk.agentSave,
     read: () => ({
-      assets: f.assets.map(({ file, ...a }) => a),
+      assets: f.assets.map(({ file, proxy, ...a }) => a),
       duration,
       spans,
       captions: f.captions,
       music: f.music,
       voice: f.voice,
       overlay: f.overlay,
+      layers: f.layers,
+      duck: f.duck,
       selected: id,
       time: t,
       exporting,
       disk: disk.statusKey,
     }),
     commands: {
+      ...more,
       openFile: openAction(disk, openFilm),
       seek: action(
         "time in seconds",
@@ -586,6 +616,7 @@ function Video() {
           <Download />
           {tr("导出", "Export")}
         </button>
+        <Tools tools={more} />
       </Header>
       <div className="mobileTabs">
         {(
@@ -636,7 +667,10 @@ function Video() {
                     <Thumb player={player.current} id={a.id} />
                     <Plus className="add" />
                   </div>
-                  <span>{a.name}</span>
+                  <span>
+                    {a.missing ? "⚠ " : a.proxy ? "P · " : ""}
+                    {a.name}
+                  </span>
                 </button>
                 {a.type === "audio" && a.id !== f.music && (
                   <button
@@ -1044,6 +1078,21 @@ function Video() {
           </label>
         </div>
         <Timeline
+          shiftLayer={(id, delta) =>
+            h.change({
+              ...f,
+              layers: f.layers?.map((l) =>
+                l.id !== id || l.locked
+                  ? l
+                  : {
+                      ...l,
+                      start: l.start + delta,
+                      end: l.end + delta,
+                      keys: l.keys.map((k) => ({ ...k, time: k.time + delta })),
+                    },
+              ),
+            })
+          }
           f={f}
           player={player.current}
           t={t}

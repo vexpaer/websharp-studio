@@ -1,6 +1,8 @@
 // Studio commands run in the document's own renderer. No DOM selectors or host paths.
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import { audit, outcome, controlChannel } from "./privacyControl";
+import { changes, preview } from "./checkpoint";
 import { L } from "./i18n";
 import { catalog } from "./studioTools";
 export type StudioApp = (typeof catalog)[number];
@@ -40,6 +42,11 @@ type Adapter = {
   save?: (signal: AbortSignal) => Promise<unknown>;
   ready?: boolean;
   scope?: unknown;
+  checkpoint?: () => unknown;
+  restore?: (state: unknown) => void;
+  restoreParts?: (before: unknown, after: unknown) => unknown;
+  preview?: () => Element | null;
+  locate?: (path: string) => void;
 };
 type Target = {
   app: StudioApp;
@@ -184,6 +191,13 @@ export function install(app: StudioApp, initial: Adapter) {
     retired = false;
   const info = (): Target => ({ app, tab, document: doc, revision });
   let busy: AbortController | undefined;
+  const stack: {
+    id: string;
+    before: unknown;
+    after: unknown;
+    revision: number;
+    paths: string[];
+  }[] = [];
   const request: Receiver = async (req, signal) => {
     if (retired || paused) throw Error("Studio disconnected or paused");
     if (active.ready === false) throw Error("Loading. Retry inspect.");
@@ -191,9 +205,56 @@ export function install(app: StudioApp, initial: Adapter) {
     const t = req.target;
     if (t && (t.app !== app || t.tab !== tab || t.document !== doc))
       throw Error("Document changed. Reattach explicitly.");
+    const commands: NonNullable<Adapter["commands"]> = { ...active.commands };
+    if (active.preview)
+      commands.snapshot = action(
+        "Capture only the editor preview with user approval",
+        (_, s) => preview(active.preview!(), s),
+        "disk",
+      );
+    if (active.checkpoint && active.restore) {
+      commands.listCheckpoints = action(
+        "List local undo checkpoints and affected objects",
+        () => stack.map(({ id, paths, revision }) => ({ id, paths, revision })),
+        "view",
+      );
+      commands.locateChange = action(
+        "id: checkpoint, index: first location is 1",
+        (a) => {
+          const record = stack.find((r) => r.id === str(a.id));
+          if (!record) throw Error("Checkpoint expired");
+          window.focus();
+          active.locate?.(record.paths[Number(a.index ?? 1) - 1] ?? "");
+          return record.paths;
+        },
+        "view",
+      );
+      commands.restoreChange = action(
+        "id: latest checkpoint. Restore in memory only",
+        (a) => {
+          const entry = stack.at(-1);
+          if (!entry || entry.id !== str(a.id))
+            throw Error("Restore the newest available step first");
+          if (entry.revision !== revision) {
+            if (!active.restoreParts)
+              throw Error("Conflict: document edited since this checkpoint");
+            const result = active.restoreParts(entry.before, entry.after);
+            stack.pop();
+            return result;
+          }
+          active.restore!(entry.before);
+          stack.pop();
+          const prior = stack.at(-1);
+          if (prior && prior.after === entry.before)
+            prior.revision = revision + 1;
+          return { restored: entry.paths };
+        },
+        "control",
+      );
+    }
     const description = {
       target: info(),
-      commands: Object.entries(active.commands || {}).map(([name, c]) => ({
+      commands: Object.entries(commands).map(([name, c]) => ({
         name,
         input: c.help,
         effect: c.effect,
@@ -209,11 +270,15 @@ export function install(app: StudioApp, initial: Adapter) {
     const op =
       req.action === "invoke" &&
       req.command &&
-      Object.hasOwn(active.commands || {}, req.command)
-        ? active.commands![req.command]
+      Object.hasOwn(commands, req.command)
+        ? commands[req.command]
         : undefined;
     if (!op && !(req.action === "save" && active.save))
       throw Error("Unsupported command");
+    const before =
+      op?.effect === "edit" && active.checkpoint
+        ? active.checkpoint()
+        : undefined;
     const task = new AbortController();
     busy = task;
     const cancel = () => task.abort();
@@ -244,7 +309,34 @@ export function install(app: StudioApp, initial: Adapter) {
         );
       else result = await run();
       task.signal.throwIfAborted();
-      return { target: info(), result: result ?? "ok" };
+      let change;
+      if (
+        before !== undefined &&
+        doc === t.document &&
+        revision !== t.revision &&
+        active.checkpoint
+      ) {
+        const after = active.checkpoint();
+        if (after !== before) {
+          change = {
+            id: id(),
+            paths: changes(before, after),
+            command: req.command,
+          };
+          stack.push({ ...change, before, after, revision });
+          if (stack.length > 24) stack.shift();
+        }
+      }
+      if (op) audit(req.command!, "ok", true, doc.slice(0, 8));
+      return {
+        target: info(),
+        result: result ?? "ok",
+        ...(change ? { change } : {}),
+      };
+    } catch (e) {
+      if (op || !req.command)
+        audit(op ? req.command! : "save", outcome(e), true, doc.slice(0, 8));
+      throw e;
     } finally {
       signal?.removeEventListener("abort", cancel);
       busy = undefined;
@@ -263,6 +355,20 @@ export function install(app: StudioApp, initial: Adapter) {
     paused = false;
     setConnection();
   };
+  const connectionId = id().slice(0, 12);
+  const control =
+    typeof BroadcastChannel !== "undefined"
+      ? new BroadcastChannel(controlChannel)
+      : undefined;
+  if (control)
+    control.onmessage = ({ data }) => {
+      if (!remote) return;
+      if (data?.query)
+        control.postMessage({
+          connected: { app, connectionId, paused, busy: !!busy, revision },
+        });
+      if (data?.revoke === connectionId) disconnect();
+    };
   function connect(port: MessagePort | BroadcastChannel) {
     disconnect();
     remote = port;
@@ -429,6 +535,7 @@ export function install(app: StudioApp, initial: Adapter) {
   return {
     update(next: Adapter) {
       if (active.key !== next.key || active.scope !== next.scope) {
+        stack.length = 0;
         doc = id();
         revision = 1;
         if (active.scope !== next.scope || !busy) disconnect();
@@ -438,6 +545,8 @@ export function install(app: StudioApp, initial: Adapter) {
     },
     dispose() {
       retired = true;
+      control?.close();
+      stack.length = 0;
       leave();
       delete window.websharpStudio;
       window.removeEventListener("studio-revoke", leave);

@@ -1,3 +1,7 @@
+import { Tools } from "./actions";
+import { tool as feature, deliver, pick } from "./actions";
+import * as opentype from "opentype.js";
+import JSZip from "jszip";
 import paper from "paper/dist/paper-core.js";
 import svgpath from "svgpath";
 import { useStudio, num, str, colour, action } from "./studioBridge";
@@ -96,6 +100,10 @@ export interface VectorLayer {
 }
 
 export interface VectorShape {
+  clip?: { kind: "clipPath" | "mask"; d: string; source?: VectorShape };
+  curve?: { d: string; offset: number };
+  symbol?: string;
+  localColor?: boolean;
   id: string;
   kind: "rect" | "ellipse" | "polygon" | "line" | "path" | "text";
   name: string;
@@ -140,6 +148,8 @@ export interface VectorShape {
 }
 
 export interface VectorDoc {
+  boardName?: string;
+  boards?: VectorDoc[];
   svgSource?: {
     text: string;
     shapes: VectorShape[];
@@ -924,17 +934,20 @@ function sampleDoc(): VectorDoc {
 function buildStandaloneSvg(doc: VectorDoc): string {
   const { width, height, bg, transparent } = doc.artboard;
   // Reject markup in attribute values from third party vector files.
-  JSON.stringify(doc, (key, v) => {
-    if (
-      key !== "text" &&
-      key !== "name" &&
-      key !== "title" &&
-      typeof v === "string" &&
-      /["<>]|url\s*\(/i.test(v)
-    )
-      throw Error("Unsupported SVG attribute");
-    return v;
-  });
+  JSON.stringify(
+    { ...doc, svgSource: undefined, boards: undefined },
+    (key, v) => {
+      if (
+        key !== "text" &&
+        key !== "name" &&
+        key !== "title" &&
+        typeof v === "string" &&
+        /["<>]|url\s*\(/i.test(v)
+      )
+        throw Error("Unsupported SVG attribute");
+      return v;
+    },
+  );
   const visibleLayers = new Set(
     doc.layers.filter((l) => l.visible).map((l) => l.id),
   );
@@ -981,7 +994,29 @@ function buildStandaloneSvg(doc: VectorDoc): string {
       s.stroke && s.stroke !== "none" && s.strokeWidth > 0
         ? ` stroke="${s.stroke}" stroke-width="${s.strokeWidth}" stroke-linecap="${s.strokeCap}"${s.strokeDash ? ` stroke-dasharray="${s.strokeDash}"` : ""}`
         : "";
-    const common = `fill="${fillAttr}"${strokeAttr} opacity="${s.opacity}"${s.blendMode !== "normal" ? ` style="mix-blend-mode:${s.blendMode}"` : ""}${tf}`;
+    const ref = "clip_" + s.id.replace(/[^a-z0-9]/gi, "");
+    if (s.clip) {
+      const tag = s.clip.kind === "mask" ? "mask" : "clipPath";
+      defs.push(
+        "<" +
+          tag +
+          ' id="' +
+          ref +
+          '"><path d="' +
+          s.clip.d +
+          '" fill="white"/></' +
+          tag +
+          ">",
+      );
+    }
+    const common =
+      (s.clip
+        ? (s.clip.kind === "mask" ? "mask" : "clip-path") +
+          '="url(#' +
+          ref +
+          ')" '
+        : "") +
+      `fill="${fillAttr}"${strokeAttr} opacity="${s.opacity}"${s.blendMode !== "normal" ? ` style="mix-blend-mode:${s.blendMode}"` : ""}${tf}`;
 
     if (s.kind === "rect") {
       body.push(
@@ -1017,8 +1052,11 @@ function buildStandaloneSvg(doc: VectorDoc): string {
         .replaceAll("&", "&amp;")
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;");
+      const track = "text_" + ref;
+      if (s.curve)
+        defs.push('<path d="' + s.curve.d + '" id="' + track + '"/>');
       body.push(
-        `<text x="${s.x}" y="${s.y}" font-size="${s.fontSize || 36}" font-family="${s.fontFamily || "sans-serif"}" font-weight="${s.fontWeight || 500}" text-anchor="${s.textAlign || "start"}" letter-spacing="${s.letterSpacing || 0}" ${common}>${esc}</text>`,
+        `<text x="${s.curve ? 0 : s.x}" y="${s.curve ? 0 : s.y}" font-size="${s.fontSize || 36}" font-family="${s.fontFamily || "sans-serif"}" font-weight="${s.fontWeight || 500}" text-anchor="${s.textAlign || "start"}" letter-spacing="${s.letterSpacing || 0}" ${common}>${s.curve ? '<textPath href="#' + track + '" startOffset="' + s.curve.offset + '%">' + esc + "</textPath>" : esc}</text>`,
       );
     }
   }
@@ -1138,7 +1176,54 @@ function importSvgText(text: string, fallbackTitle: string): VectorDoc {
   )) {
     const tag = el.tagName.toLowerCase();
     if (el.closest("defs,clipPath,mask,symbol")) continue;
-    const st = baseStyle(el);
+    const st: ReturnType<typeof baseStyle> &
+      Pick<VectorShape, "clip" | "curve"> = baseStyle(el);
+    for (const key of ["clip-path", "mask"]) {
+      const match = /^url\(#([\w.-]+)\)$/.exec(el.getAttribute(key) ?? "");
+      const group = match && dom.getElementById(match[1]);
+      if (
+        !group ||
+        group.children.length !== 1 ||
+        group.firstElementChild?.localName !== "path"
+      )
+        continue;
+      const path = group.firstElementChild,
+        d = path.getAttribute("d");
+      if (
+        !d ||
+        path.hasAttribute("transform") ||
+        group.getAttribute("clipPathUnits") === "objectBoundingBox"
+      )
+        continue;
+      st.clip = {
+        kind: key === "mask" ? "mask" : "clipPath",
+        d,
+        source: {
+          id: uid(),
+          kind: "path",
+          name: "Mask",
+          visible: true,
+          locked: false,
+          layerId,
+          x: 0,
+          y: 0,
+          w: 1,
+          h: 1,
+          ...baseStyle(path),
+          ...subPaths(d),
+        },
+      };
+    }
+    const label = el.querySelector("textPath"),
+      ref = label?.getAttribute("href") || label?.getAttribute("xlink:href");
+    if (label && ref?.startsWith("#")) {
+      const d = dom.getElementById(ref.slice(1))?.getAttribute("d");
+      if (d)
+        st.curve = {
+          d,
+          offset: parseFloat(label.getAttribute("startOffset") ?? "0") || 0,
+        };
+    }
     if (tag === "path") {
       const d = el.getAttribute("d");
       if (!d) continue;
@@ -1310,7 +1395,6 @@ function patchSVG(d: VectorDoc): string | undefined {
   const base = d.svgSource;
   if (
     !base ||
-    base.shapes.length !== d.shapes.length ||
     JSON.stringify(d.artboard) !== base.board ||
     JSON.stringify(d.layers) !== base.layers
   )
@@ -1320,14 +1404,59 @@ function patchSVG(d: VectorDoc): string | undefined {
   const nodes = Array.from(
     dom.querySelectorAll("path,rect,circle,ellipse,line,polygon,polyline,text"),
   ).filter((n) => !n.closest("defs,clipPath,mask,symbol"));
-  if (nodes.length !== d.shapes.length) return;
-  for (const [i, s] of d.shapes.entries()) {
-    const old = base.shapes[i],
-      el = nodes[i];
+  if (nodes.length !== base.shapes.length) return;
+  const root = dom.documentElement;
+  const map = new Map(base.shapes.map((s, i) => [s.id, nodes[i]]));
+  const source = new Map(base.shapes.map((s) => [s.id, s]));
+  const ids = new Set(d.shapes.map((s) => s.id));
+  for (const [id, n] of map) if (!ids.has(id)) n.remove();
+  for (const s of d.shapes) {
+    const old = source.get(s.id),
+      el = map.get(s.id);
+    if (!old || !el) {
+      const single = new DOMParser().parseFromString(
+        buildStandaloneSvg({
+          ...d,
+          artboard: { ...d.artboard, transparent: true },
+          shapes: [s],
+        }),
+        "image/svg+xml",
+      );
+      const n = single.documentElement.lastElementChild;
+      if (!n || n.localName === "defs") return;
+      for (const child of [...single.documentElement.children])
+        root.append(dom.importNode(child, true));
+      map.set(s.id, root.lastElementChild!);
+      continue;
+    }
     if (s.id !== old.id || s.kind !== old.kind) return;
     for (const key of Object.keys({ ...old, ...s }) as (keyof VectorShape)[]) {
       if (JSON.stringify(s[key]) === JSON.stringify(old[key])) continue;
       switch (key) {
+        case "symbol":
+        case "localColor":
+          break;
+        case "clip": {
+          el.removeAttribute("clip-path");
+          el.removeAttribute("mask");
+          if (s.clip) {
+            const ns = "http://www.w3.org/2000/svg",
+              defs = dom.createElementNS(ns, "defs"),
+              mask = dom.createElementNS(ns, s.clip.kind),
+              path = dom.createElementNS(ns, "path");
+            mask.id = "studio-" + uid();
+            path.setAttribute("d", s.clip.d);
+            path.setAttribute("fill", "white");
+            mask.append(path);
+            defs.append(mask);
+            root.prepend(defs);
+            el.setAttribute(
+              s.clip.kind === "mask" ? "mask" : "clip-path",
+              "url(#" + mask.id + ")",
+            );
+          }
+          break;
+        }
         case "fill":
         case "fillType":
           if (!["none", "solid"].includes(s.fillType)) return;
@@ -1383,6 +1512,22 @@ function patchSVG(d: VectorDoc): string | undefined {
           return;
       }
     }
+  }
+  const desired = d.shapes.map((s) => map.get(s.id)!);
+  const visible = Array.from(
+    root.querySelectorAll(
+      "path,rect,circle,ellipse,line,polygon,polyline,text",
+    ),
+  ).filter((x) => desired.includes(x));
+  if (desired.some((x, i) => x !== visible[i])) {
+    if (desired.some((x) => x.parentElement !== desired[0].parentElement))
+      return;
+    const markers = visible.map((x) => {
+      const c = dom.createComment("slot");
+      x.replaceWith(c);
+      return c;
+    });
+    markers.forEach((c, i) => c.replaceWith(desired[i]));
   }
   return new XMLSerializer().serializeToString(dom);
 }
@@ -2494,7 +2639,295 @@ function Illustrator() {
       throw Error("Unknown or locked shape");
     return s;
   }
+  const boards = [{ ...doc, boards: undefined }, ...(doc.boards ?? [])];
+  const more = {
+    clipSelection: feature(
+      t("剪切与蒙版", "Clipping & masks"),
+      t(
+        "选两个图形，用上方图形裁剪下方。释放时找回轮廓。",
+        "Select two shapes. The upper one clips the lower.",
+      ),
+      {
+        mode: [
+          "类型 / Mode",
+          "clipPath",
+          ["clipPath", "mask", "move", "release"],
+        ],
+        dx: ["ΔX", 0],
+        dy: ["ΔY", 0],
+      },
+      (a) => {
+        if (a.mode === "move") {
+          if (!primary?.clip) throw Error("Select a clipped object");
+          const clip = primary.clip;
+          updateShapes((shapes) =>
+            shapes.map((s) =>
+              s === primary
+                ? {
+                    ...s,
+                    clip: {
+                      ...clip,
+                      d: svgpath(clip.d).translate(a.dx, a.dy).toString(),
+                      source: clip.source && moveShape(clip.source, a.dx, a.dy),
+                    },
+                  }
+                : s,
+            ),
+          );
+          return;
+        }
+        if (a.mode === "release") {
+          if (!primary?.clip) throw Error("Select a clipped object");
+          const source = primary.clip.source;
+          updateShapes((shapes) =>
+            shapes.flatMap((s) =>
+              s === primary
+                ? [{ ...s, clip: undefined }, ...(source ? [source] : [])]
+                : s,
+            ),
+          );
+          return;
+        }
+        const [target, mask] = doc.shapes.filter((s) =>
+          selectedIds.includes(s.id),
+        );
+        if (selectedIds.length !== 2 || !mask || mask.kind === "text")
+          throw Error("Select content + mask");
+        const d = pathOf(convertToPath(mask));
+        updateShapes((shapes) =>
+          shapes
+            .filter((s) => s !== mask)
+            .map((s) =>
+              s === target
+                ? {
+                    ...s,
+                    clip: {
+                      kind: a.mode === "mask" ? "mask" : "clipPath",
+                      d,
+                      source: mask,
+                    },
+                  }
+                : s,
+            ),
+        );
+        setSelectedIds([target.id]);
+      },
+    ),
+    boards: feature(
+      t("多画板", "Artboards"),
+      t(
+        "复制当前画板或按名称切换。多画板工程保存为 .wai.json。",
+        "Duplicate or switch by name. Save boards as .wai.json.",
+      ),
+      {
+        op: [
+          "操作 / Action",
+          "list",
+          ["list", "duplicate", "switch", "rename"],
+        ],
+        name: ["名称 / Name", "Board " + (boards.length + 1)],
+        width: ["宽", doc.artboard.width],
+        height: ["高", doc.artboard.height],
+      },
+      (a) => {
+        const label = (d: VectorDoc) => d.boardName || "Board 1";
+        if (a.op === "list") return boards.map(label);
+        const dest = boards.find((b) => label(b) === a.name);
+        if (a.op === "switch") {
+          if (!dest) throw Error("Unknown board");
+          h.change({ ...dest, boards: boards.filter((b) => b !== dest) });
+          setActiveLayerId(dest.layers[0].id);
+        } else {
+          if (
+            dest ||
+            !a.name.trim() ||
+            a.width < 1 ||
+            a.height < 1 ||
+            Math.max(a.width, a.height) > 8192
+          )
+            throw Error("Invalid or duplicate board");
+          const next = {
+            ...doc,
+            boardName: a.name,
+            artboard: { ...doc.artboard, width: a.width, height: a.height },
+          };
+          h.change(
+            a.op === "rename"
+              ? next
+              : { ...next, svgSource: undefined, boards },
+          );
+        }
+        setSelectedIds([]);
+      },
+    ),
+    exportBoards: feature(
+      t("批量输出画板", "Export boards"),
+      t(
+        "按名称过滤，留空导出所有 SVG 和两倍图。",
+        "Filter by name or leave blank for all boards.",
+      ),
+      { name: ["画板 / Board", ""], scale: ["PNG ×", 2] },
+      async (a) => {
+        const zip = new JSZip();
+        for (const b of boards) {
+          const name = (b.boardName || "Board 1").replace(
+            /[^\p{L}\p{N} _-]/gu,
+            "_",
+          );
+          if (a.name && a.name !== (b.boardName || "Board 1")) continue;
+          if (
+            zip.file(name + ".svg") ||
+            a.scale < 1 ||
+            a.scale > 4 ||
+            b.artboard.width * b.artboard.height * a.scale * a.scale > 48e6
+          )
+            throw Error("Duplicate filename or image too large");
+          zip.file(name + ".svg", buildStandaloneSvg(b));
+          zip.file(name + "@1x.png", await exportPngBlob(b, 1));
+          if (a.scale !== 1)
+            zip.file(
+              name + "@" + a.scale + "x.png",
+              await exportPngBlob(b, a.scale),
+            );
+        }
+        if (!Object.keys(zip.files).length) throw Error("Unknown board");
+        return deliver(
+          await zip.generateAsync({ type: "blob" }),
+          "Artboards.zip",
+        );
+      },
+      "disk",
+    ),
+    symbol: feature(
+      t("符号和全局色板", "Symbols & swatches"),
+      t(
+        "将选中对象关联为同名符号。以一个实例为源同步，或按原色全局换色。",
+        "Link selected objects, sync from one, detach, override or recolor all.",
+      ),
+      {
+        op: ["操作", "link", ["link", "sync", "detach", "override", "recolor"]],
+        name: ["符号 / Symbol", "Icon"],
+        from: ["原色", primary?.fill ?? "#ff9a00"],
+        to: ["新色", "#345bc0"],
+      },
+      (a) => {
+        if (!/^#[0-9A-Fa-f]{6}$/.test(a.to)) throw Error("Invalid color");
+        if (a.op === "sync" && !primary?.symbol)
+          throw Error("Select one linked shape");
+        updateShapes((shapes) =>
+          shapes.map((s) => {
+            if (s.locked) return s;
+            if (a.op === "recolor" && s.fill === a.from && !s.localColor)
+              return { ...s, fill: a.to };
+            if (a.op === "sync" && primary && s.symbol === primary.symbol)
+              return {
+                ...moveShape(primary, s.x - primary.x, s.y - primary.y),
+                id: s.id,
+                layerId: s.layerId,
+                fill: s.localColor ? s.fill : primary.fill,
+                localColor: s.localColor,
+              };
+            if (!selectedIds.includes(s.id)) return s;
+            if (a.op === "link") return { ...s, symbol: a.name };
+            if (a.op === "detach") return { ...s, symbol: undefined };
+            return a.op === "override"
+              ? { ...s, localColor: true, fill: a.to }
+              : s;
+          }),
+        );
+      },
+    ),
+    pathText: feature(
+      t("文字沿路径", "Type on a path"),
+      t(
+        "选择文字与一条路径。使用起点百分比定位。",
+        "Select text and a path, then set the starting offset.",
+      ),
+      {
+        offset: ["起点 %", 0],
+        tracking: ["字距 / Tracking", 0],
+        reverse: ["反向", false],
+      },
+      (a) => {
+        const text = selectedShapes.find((s) => s.kind === "text"),
+          path = selectedShapes.find((s) => s.kind !== "text");
+        if (!text || !path) throw Error("Select a text object and a path");
+        const line = pathItem(pathOf(convertToPath(path)));
+        if (a.reverse) line.reverse();
+        updateShapes((shapes) =>
+          shapes.map((s) =>
+            s === text
+              ? {
+                  ...s,
+                  letterSpacing: a.tracking,
+                  curve: { d: line.pathData, offset: a.offset },
+                }
+              : s,
+          ),
+        );
+      },
+    ),
+    outline: feature(
+      t("文字转轮廓", "Outline type"),
+      t(
+        "选中文字并选择本机 TTF 或 OTF 字体。原文保留在可拆分的源对象里。",
+        "Select a text object and local TTF or OTF file.",
+      ),
+      {},
+      async () => {
+        if (!primary || primary.kind !== "text" || !primary.text)
+          throw Error("Select text");
+        const font = opentype.parse(
+          await (await pick(".ttf,.otf"))[0].arrayBuffer(),
+        );
+        if ([...primary.text].some((c) => !font.charToGlyphIndex(c)))
+          throw Error("Font missing glyphs");
+        const size = primary.fontSize ?? 36;
+        let data = font
+          .getPath(primary.text, primary.x, primary.y, size)
+          .toPathData(3);
+        if (primary.curve) {
+          const path = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "path",
+          );
+          path.setAttribute("d", primary.curve.d);
+          let x = (path.getTotalLength() * primary.curve.offset) / 100;
+          data = Array.from(primary.text)
+            .map((letter) => {
+              const d = font.getAdvanceWidth(letter, size),
+                p = path.getPointAtLength(x),
+                q = path.getPointAtLength(x + 1);
+              x += d + (primary.letterSpacing || 0);
+              return svgpath(font.getPath(letter, 0, 0, size).toPathData(3))
+                .rotate((Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI)
+                .translate(p.x, p.y)
+                .toString();
+            })
+            .join(" ");
+        }
+        updateShapes((shapes) =>
+          shapes.map((s) =>
+            s === primary
+              ? {
+                  ...s,
+                  kind: "path",
+                  curve: undefined,
+                  ...subPaths(data),
+                  sources: [s],
+                }
+              : s,
+          ),
+        );
+      },
+      "disk",
+    ),
+  };
   useStudio("illustrator", {
+    checkpoint: () => doc,
+    restore: (state) => h.change(state as typeof doc),
+    preview: () => document.querySelector(".aiStage"),
+
     key: h.instance,
     version: doc,
     ready: h.ready,
@@ -2508,6 +2941,7 @@ function Illustrator() {
       disk: disk.statusKey,
     }),
     commands: {
+      ...more,
       openFile: openAction(disk, openArt),
       select: action(
         "ids: array of shape IDs",
@@ -2671,6 +3105,7 @@ function Illustrator() {
               }),
           }}
         />
+        <Tools tools={more} />
       </Header>
 
       {/* Top Context Action Bar (Align, Arrange, Path Ops, Grid) */}
@@ -2998,6 +3433,21 @@ function Illustrator() {
                     strokeWidth={1 / zoom}
                   />
                 </pattern>
+                {doc.shapes.map((s) => (
+                  <g key={"defs" + s.id}>
+                    {s.clip?.kind === "clipPath" && (
+                      <clipPath id={"clip" + s.id}>
+                        <path d={s.clip.d} />
+                      </clipPath>
+                    )}
+                    {s.clip?.kind === "mask" && (
+                      <mask id={"mask" + s.id}>
+                        <path fill="white" d={s.clip.d} />
+                      </mask>
+                    )}
+                    {s.curve && <path id={"path" + s.id} d={s.curve.d} />}
+                  </g>
+                ))}
                 {doc.shapes.map((s) => {
                   if (s.fillType === "linear") {
                     const rad = ((s.gradientAngle || 0) * Math.PI) / 180;
@@ -3067,6 +3517,14 @@ function Illustrator() {
                   const cx = b.x + b.w / 2;
                   const cy = b.y + b.h / 2;
                   const commonProps = {
+                    clipPath:
+                      s.clip?.kind === "clipPath"
+                        ? "url(#clip" + s.id + ")"
+                        : undefined,
+                    mask:
+                      s.clip?.kind === "mask"
+                        ? "url(#mask" + s.id + ")"
+                        : undefined,
                     fill: fillVal,
                     stroke: s.strokeWidth > 0 ? s.stroke : "none",
                     strokeWidth: s.strokeWidth,
@@ -3160,8 +3618,8 @@ function Illustrator() {
                     return (
                       <text
                         key={s.id}
-                        x={s.x}
-                        y={s.y}
+                        x={s.curve ? 0 : s.x}
+                        y={s.curve ? 0 : s.y}
                         fontSize={s.fontSize || 36}
                         fontFamily={s.fontFamily || "sans-serif"}
                         fontWeight={s.fontWeight || 500}
@@ -3169,7 +3627,16 @@ function Illustrator() {
                         letterSpacing={s.letterSpacing || 0}
                         {...commonProps}
                       >
-                        {s.text}
+                        {s.curve ? (
+                          <textPath
+                            href={"#path" + s.id}
+                            startOffset={s.curve.offset + "%"}
+                          >
+                            {s.text}
+                          </textPath>
+                        ) : (
+                          s.text
+                        )}
                       </text>
                     );
                   }

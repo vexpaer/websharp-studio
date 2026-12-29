@@ -1,9 +1,16 @@
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
-import { Player, timeline, type Film } from "./film";
+import {
+  Player,
+  interpolate,
+  type Layer,
+  duckAt,
+  timeline,
+  type Film,
+} from "./film";
 import { L } from "./i18n";
 const sampleRate = 48000,
   fps = 30;
-async function mix(f: Film, duration: number, signal: AbortSignal) {
+export async function mix(f: Film, duration: number, signal: AbortSignal) {
   const ctx = new OfflineAudioContext(
     2,
     Math.ceil(duration * sampleRate),
@@ -17,6 +24,12 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
       !asset.file ||
       !(
         asset.id === f.music ||
+        f.layers?.some(
+          (l) =>
+            l.asset === asset.id &&
+            !l.muted &&
+            (l.volume > 0 || l.keys.some((k) => k.volume)),
+        ) ||
         asset.id === f.voice?.asset ||
         f.clips.some((c) => c.asset === asset.id && c.volume)
       )
@@ -56,9 +69,10 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
     rate: number,
     volume: number,
     fade: number,
+    layer?: Layer,
   ) => {
     const buffer = decoded.get(id);
-    if (!buffer || at >= duration || !volume) return;
+    if (!buffer || at >= duration || (!volume && !layer)) return;
     const src = ctx.createBufferSource(),
       gain = ctx.createGain();
     src.buffer = buffer;
@@ -73,11 +87,30 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
       gain.gain.setValueAtTime(volume, stop - ramp);
       gain.gain.linearRampToValueAtTime(0, stop);
     } else gain.gain.value = volume;
+    if (id === f.music && f.duck !== undefined && f.voice) {
+      for (let n = at; n < stop; n += 0.05)
+        gain.gain.linearRampToValueAtTime(volume * duckAt(f, n), n);
+    }
+    if (layer?.keys.length)
+      for (let n = at; n < stop; n += 1 / 30)
+        gain.gain.linearRampToValueAtTime(interpolate(layer, n).volume, n);
     src.start(at, start);
     src.stop(stop);
   };
   for (const { c, start } of timeline(f))
     attach(c.asset, start, c.start, c.end, c.speed, c.volume, c.fade);
+  for (const l of f.layers ?? [])
+    if (!l.muted)
+      attach(
+        l.asset,
+        l.start,
+        l.offset ?? 0,
+        l.end - l.start + (l.offset ?? 0),
+        1,
+        l.volume,
+        0,
+        l,
+      );
   if (f.music)
     attach(
       f.music,
@@ -198,6 +231,8 @@ export async function encode(
       if (a.encodeQueueSize > 64) await a.flush();
     }
     await a.flush();
+    if (film.assets.some((a) => a.missing))
+      throw Error("请先重连离线素材 / Relink missing media first");
     await p.sync(film);
     const total = Math.ceil(duration * fps);
     for (let n = 0; n < total; n++) {
@@ -205,25 +240,8 @@ export async function encode(
       if (failure) throw failure;
       const at = n / fps;
       p.draw(film, at, false);
-      const span = spans.find((x) => x.start <= at && at < x.end);
-      const el = span && p.media.get(span.c.asset)?.el;
-      if (el instanceof HTMLVideoElement && el.seeking) {
-        await new Promise<void>((ok, no) => {
-          const timer = setTimeout(
-            () => no(Error(L("视频定位超时", "Video seek timed out"))),
-            8000,
-          );
-          el.addEventListener(
-            "seeked",
-            () => {
-              clearTimeout(timer);
-              ok();
-            },
-            { once: true },
-          );
-        });
-        p.draw(film, at, false);
-      }
+      await p.settle();
+      p.draw(film, at, false);
       const frame = new VideoFrame(canvas, {
         timestamp: Math.round(at * 1e6),
         duration: Math.round(1e6 / fps),

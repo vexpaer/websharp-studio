@@ -66,7 +66,7 @@ try {
   await restored.close();
   console.log("PASS Agent reload, workspace reselection and temporary approval scope");
 
-  // 1. Verify all 8 Studio HTML pages embed inline SVG favicons, styles, and websharp meta hint
+  // 1. Verify all 7 Studio HTML pages embed inline SVG favicons, styles, and websharp meta hint
   for (const name of [
     "agent",
     "code",
@@ -75,7 +75,6 @@ try {
     "ppt",
     "illustrator",
     "prompts",
-    "quest",
   ]) {
     const html = readFileSync(
       resolve("release/WebSharp-Studio/" + name + ".html"),
@@ -623,7 +622,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS Agent UX (Codex model/effort popover, non-bold spacious settings, live busy settings, shimmer Working..., ChangesReviewBar, Right Inspector 100-dot Context, /command highlight, Worked-for folding) + auto i18n (zh/en) + Illustrator + Prompt Notebook handoff + all 10 favicons",
+    "PASS Agent UX (Codex model/effort popover, non-bold spacious settings, live busy settings, shimmer Working..., ChangesReviewBar, Right Inspector 100-dot Context, /command highlight, Worked-for folding) + auto i18n (zh/en) + Illustrator + Prompt Notebook handoff + all 9 favicons",
   );
 } finally {
   await browser.close();

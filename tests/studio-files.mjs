@@ -154,6 +154,25 @@ try {
       const reopened = await read();
       assert.equal(reopened.notes, "Manually added notes");
       assert.ok(reopened.items.some((v) => v.value === "Caption A"));
+      await act("copySlide");
+      await act("chart", { kind: "line", csv: "Group,A,B\nX,7,9\nY,5,13" });
+      await act("edit", {
+        page: 2,
+        ops: [{ op: "notes", text: "Independent Notes" }],
+      });
+      await save();
+      const copy = await JSZip.loadAsync(await bytes());
+      assert.ok(
+        Object.keys(copy.files).some(
+          (x) => x.startsWith("ppt/embeddings/") && x.endsWith(".xlsx"),
+        ),
+      );
+      assert.ok(copy.file("customXml/untouched.xml"));
+      await open();
+      assert.equal((await read({ page: 1 })).notes, "Manually added notes");
+      const cloned = await read({ page: 2 });
+      assert.equal(cloned.notes, "Independent Notes");
+      assert.ok(cloned.items.some((x) => x.plot?.csv.includes("13")));
       await act("edit", { page: 1, ops: [{ op: "notes", text: "Again" }] });
     } else if (app === "word") {
       const b = (await read()).blocks[0];
@@ -168,7 +187,42 @@ try {
         await zip.file("word/document.xml").async("string"),
         /Word roundtrip/,
       );
+      const original = await zip.file("word/document.xml").async("string");
+      zip.file(
+        "word/document.xml",
+        original.replace(
+          "Word roundtrip",
+          "Word </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>roundtrip",
+        ),
+      );
+      await write(await zip.generateAsync({ type: "uint8array" }));
+      await open();
       await act("replace", { find: "Word roundtrip", text: "Word again" });
+      await act("suggest", { kind: "comment", text: "Check title" });
+      await act("formula", { latex: "\\frac{x_1}{y^2}" });
+      await save();
+      const after = await JSZip.loadAsync(await bytes());
+      assert.ok(after.file("customXml/untouched.xml"));
+      assert.match(
+        await after.file("word/document.xml").async("string"),
+        /m:oMath/,
+      );
+      assert.match(
+        await after.file("word/comments.xml").async("string"),
+        /Check title/,
+      );
+      await open();
+      assert.ok(
+        (await act("annotations", {})).some((n) => n.value === "Check title"),
+      );
+      await act("suggest", { kind: "revision", text: "Proposed revision" });
+      await save();
+      await open();
+      const pending = await act("annotations", {});
+      const change = pending.find((n) => n.value === "Proposed revision");
+      assert.ok(change);
+      await act("decide", { id: change.id, op: "reject" });
+      await act("caption", { type: "figure", value: "Test figure" });
     } else if (app === "video") {
       await act("split", { time: 1 });
       await save();

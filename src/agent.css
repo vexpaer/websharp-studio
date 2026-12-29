@@ -3609,3 +3609,4 @@ body.agent .filePreviewNotice {
   background: var(--bg);
   border: 0;
 }
+.stagedPrompt{max-height:35vh;overflow:auto;margin:6px 14px}.stagedPrompt summary{cursor:pointer;color:var(--accent)}.stagedPrompt label,.stagedPrompt textarea{display:block;width:100%}.stagedPrompt textarea{min-height:80px;border:1px solid var(--edge);padding:8px;border-radius:8px}

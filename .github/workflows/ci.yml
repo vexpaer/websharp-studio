@@ -19,7 +19,7 @@ jobs:
       - run: pnpm exec playwright install chromium --no-shell
       - run: node --test tests/cu-worker.test.mjs
       - run: node tests/portal.mjs
-      - run: node tests/quest.mjs
+      - run: pnpm test:studio
       - run: node tests/agent-ux.mjs
       - run: node tests/code-agent.mjs
       - run: node tests/ppt-save.mjs

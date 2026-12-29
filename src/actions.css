@@ -1,0 +1,222 @@
+.workTrigger {
+  white-space: nowrap;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: max-content !important;
+  font-size: 13px;
+  cursor: pointer;
+}
+dialog.workPanel {
+  --work-ink: #202c3c;
+  --work-line: #dfe4ec;
+  --work-tint: #ecf1fe;
+  --work-bg: #fff;
+  --work-accent: #345bc0;
+  background: var(--work-bg);
+  color: var(--work-ink);
+  border: 1px solid var(--work-line);
+  width: min(780px, 94vw);
+  max-height: 86dvh;
+  border-radius: 16px;
+  box-shadow: 0 16px 75px #07152a3b;
+  padding: 0;
+  margin: auto;
+  font: 14px/1.55 system-ui;
+  overflow: auto;
+  text-align: left;
+}
+dialog.workPanel::backdrop {
+  background: #0b14254a;
+  backdrop-filter: blur(2px);
+}
+.workPanel * {
+  box-sizing: border-box;
+}
+.workPanel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--work-line);
+}
+.workPanel > section {
+  display: grid;
+  grid-template-columns: minmax(150px, 30%) 1fr;
+  min-height: 350px;
+}
+.workPanel nav {
+  padding: 12px;
+  background: transparent;
+  margin: 0;
+  border-right: 1px solid var(--work-line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.workPanel button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+}
+.workPanel button:hover,
+.workPanel button[aria-pressed="true"] {
+  color: var(--work-accent);
+  background: var(--work-tint);
+}
+.workPanel main {
+  display: block;
+  background: none;
+  min-width: 0;
+  padding: 22px;
+  max-height: 70dvh;
+  overflow: auto;
+}
+.workPanel h2 {
+  margin: 0;
+  font-size: 18px;
+  color: inherit;
+}
+.workPanel p {
+  color: inherit;
+  margin: 7px 0 18px;
+  opacity: 0.8;
+}
+.workPanel label {
+  display: block;
+  font-size: 13px;
+  margin: 0 0 13px;
+}
+.workPanel input:not([type="checkbox"]),
+.workPanel textarea,
+.workPanel select {
+  display: block;
+  background: var(--work-bg);
+  color: inherit;
+  border: 1px solid var(--work-line);
+  border-radius: 7px;
+  padding: 9px;
+  margin-top: 4px;
+  font: inherit;
+  width: 100%;
+  height: auto;
+}
+.workPanel .workFoot {
+  display: flex;
+  gap: 8px;
+}
+.workPanel .workFoot button:first-child {
+  color: white;
+  background: #345bc0;
+}
+.workPanel pre {
+  margin-top: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--work-tint);
+  border-radius: 8px;
+  padding: 12px;
+  color: inherit;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  user-select: text;
+}
+@media (prefers-color-scheme: dark) {
+  dialog.workPanel {
+    --work-ink: #eef2f9;
+    --work-line: #39404b;
+    --work-bg: #1c222d;
+    --work-accent: #a7bfff;
+    --work-tint: #2a344b;
+  }
+}
+@media (max-width: 630px) {
+  .workPanel > section {
+    display: block;
+  }
+  .workPanel nav {
+    flex-direction: row;
+    overflow: auto;
+  }
+  .workPanel nav button {
+    flex: none;
+  }
+  .workPanel main {
+    max-height: 59dvh;
+  }
+}
+
+/* Each studio has different global dialog and main defaults. */
+dialog.workPanel {
+  width: min(800px, 94vw) !important;
+  min-width: 0 !important;
+  background: var(--work-bg) !important;
+  color: var(--work-ink) !important;
+  box-sizing: border-box;
+}
+dialog.workPanel > section > main {
+  width: 100%;
+  margin: 0;
+  max-width: none;
+  min-height: 0;
+  align-self: stretch;
+}
+dialog.workPanel > section > nav {
+  max-width: none;
+  min-width: 0;
+}
+dialog.workPanel input:not([type="checkbox"]),
+dialog.workPanel textarea,
+dialog.workPanel select {
+  background: var(--work-bg) !important;
+  color: var(--work-ink) !important;
+  caret-color: var(--work-ink);
+  font: inherit;
+}
+dialog.workPanel > section > main p {
+  display: block;
+  color: var(--work-ink);
+  line-height: 1.55;
+}
+dialog.workPanel > section > main label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 100%;
+}
+dialog.workPanel input[type="checkbox"] {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  accent-color: #345bc0;
+}
+dialog.workPanel main h2 {
+  line-height: 1.4;
+}
+dialog.workPanel main pre {
+  font-size: 13px;
+  max-width: 100%;
+  overflow: auto;
+}
+dialog.workPanel header button {
+  margin-left: auto;
+}
+@media (max-width: 630px) {
+  dialog.workPanel > section > nav {
+    padding: 8px;
+  }
+  dialog.workPanel > section > main {
+    padding: 15px;
+  }
+}

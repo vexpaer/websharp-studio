@@ -20,7 +20,6 @@ try {
     "code.html",
     "illustrator.html",
     "prompts.html",
-    "quest.html",
     "video.html",
     "word.html",
     "ppt.html",
@@ -66,32 +65,32 @@ try {
   await page.goto(pathToFileURL(resolve("dist/pages/index.html")).href);
   await page.getByText("Web# 就绪 · 沙箱").waitFor();
   await page.locator("h1.ntTitle").waitFor();
-  assert.equal(await page.locator(".ntCard").count(), 8);
+  assert.equal(await page.locator(".ntCard").count(), 7);
   await page.screenshot({ path: "dist/qa/portal-light-zh.png", fullPage: true });
 
   // Category filtering
   await page.locator("#filter-ai-dev").click();
   assert.equal(await page.locator(".ntCard").count(), 2);
   await page.locator("#filter-all").click();
-  assert.equal(await page.locator(".ntCard").count(), 8);
+  assert.equal(await page.locator(".ntCard").count(), 7);
 
   // Inline search filtering
   await page.locator("#portal-filter-input").fill("illustrator");
   assert.equal(await page.locator(".ntCard").count(), 1);
   await page.locator("#portal-filter-input").fill("");
-  assert.equal(await page.locator(".ntCard").count(), 8);
+  assert.equal(await page.locator(".ntCard").count(), 7);
 
   // Switch to Notion Table View
   await page.locator("#view-tab-table").click();
   await page.locator('[data-testid="portal-table"]').waitFor();
-  assert.equal(await page.locator(".ntTable tbody tr").count(), 8);
+  assert.equal(await page.locator(".ntTable tbody tr").count(), 7);
   await page.screenshot({ path: "dist/qa/portal-table.png" });
   await page.locator("#view-tab-gallery").click();
 
   // Open Cmd+K Quick Jump palette
   await page.locator("#portal-quick-jump").click();
   await page.locator("#portal-cmd-input").waitFor();
-  await page.locator("#portal-cmd-input").fill("quest");
+  await page.locator("#portal-cmd-input").fill("illustrator");
   assert.equal(await page.locator(".ntCmdItem").count(), 1);
   await page.keyboard.press("Escape");
 
@@ -114,7 +113,7 @@ try {
   enMobile.on("pageerror", (e) => errors.push(e.message));
   await enMobile.goto(pathToFileURL(resolve("dist/pages/index.html")).href);
   await enMobile.getByText("Applications", { exact: true }).waitFor();
-  await enMobile.getByText("Permission Quest").first().waitFor();
+  await enMobile.getByText("Illustrator").first().waitFor();
   const overflow = await enMobile.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,
   );

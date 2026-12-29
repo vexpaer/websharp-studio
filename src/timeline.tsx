@@ -68,6 +68,7 @@ export function Thumb({
   return <img src={m.url} draggable={false} />;
 }
 type Props = {
+  shiftLayer: (id: string, delta: number) => void;
   f: Film;
   player: Player | null;
   t: number;
@@ -79,6 +80,7 @@ type Props = {
   move: (a: number, b: number) => void;
 };
 export function Timeline({
+  shiftLayer,
   f,
   t,
   zoom,
@@ -104,15 +106,45 @@ export function Timeline({
     const r = e.currentTarget.getBoundingClientRect();
     seek((duration * (e.clientX - r.left)) / r.width);
   }
+  const tracks = f.captions.some((x) => x.track === "B") ? ["A", "B"] : ["A"];
+  const layers = [...(f.layers ?? [])].reverse();
+  const extra = tracks.length - 1 + layers.length;
+  const style = extra
+    ? {
+        gridTemplateRows:
+          "27px repeat(" +
+          (tracks.length + layers.length) +
+          ",minmax(23px,1fr)) minmax(48px,2.2fr) minmax(29px,1.42fr)",
+        minHeight: 180 + extra * 29 + "px",
+      }
+    : undefined;
   return (
-    <div className="tracks">
-      <div className="trackLabels">
-        <Type />
+    <div
+      className="tracks"
+      style={extra ? { overflowY: "auto", alignItems: "stretch" } : undefined}
+    >
+      <div className="trackLabels" style={style}>
+        {tracks.map((name) =>
+          tracks.length === 1 ? (
+            <Type key={name} />
+          ) : (
+            <span key={name}>T{name}</span>
+          ),
+        )}
+        {layers.map((l, i) => (
+          <span key={l.id} title={l.name}>
+            V{layers.length + 1 - i}
+          </span>
+        ))}
         <Reel />
         <Music />
       </div>
-      <div className="scroll fill" ref={scroll}>
-        <div className="rail" style={{ width: zoom * 100 + "%" }}>
+      <div
+        className="scroll fill"
+        ref={scroll}
+        style={{ minHeight: style?.minHeight }}
+      >
+        <div className="rail" style={{ ...style, width: zoom * 100 + "%" }}>
           <div
             className="ruler"
             onPointerDown={(e) => {
@@ -129,21 +161,86 @@ export function Timeline({
               </span>
             ))}
           </div>
-          <div className="subtitleRow">
-            {f.captions.map((s) => (
+          {tracks.map((name) => (
+            <div className="subtitleRow" key={name}>
+              {f.captions
+                .filter((s) => (s.track ?? "A") === name)
+                .map((s) => (
+                  <button
+                    key={s.id}
+                    className={id === s.id ? "on" : ""}
+                    style={{ left: pct(s.start), width: pct(s.end - s.start) }}
+                    onClick={() => {
+                      select(s.id);
+                      seek(s.start + 0.03);
+                    }}
+                  >
+                    {s.text}
+                  </button>
+                ))}
+            </div>
+          ))}
+          {layers.map((l) => (
+            <div key={l.id} className="subtitleRow layerRow">
               <button
-                key={s.id}
-                className={id === s.id ? "on" : ""}
-                style={{ left: pct(s.start), width: pct(s.end - s.start) }}
-                onClick={() => {
-                  select(s.id);
-                  seek(s.start + 0.03);
+                title={l.name}
+                style={{
+                  left: pct(l.start),
+                  width: pct(l.end - l.start),
+                  cursor: l.locked ? "default" : "grab",
+                  background: "#364873",
+                }}
+                onClick={() => seek(l.start)}
+                onPointerDown={(e) => {
+                  if (l.locked) return;
+                  const button = e.currentTarget,
+                    x = e.clientX,
+                    w = button.parentElement!.clientWidth;
+                  button.setPointerCapture(e.pointerId);
+                  const clean = () => {
+                    button.style.transform = "";
+                    button.onpointermove = null;
+                    button.onpointerup = null;
+                    button.onpointercancel = null;
+                  };
+                  button.onpointermove = (ev) => {
+                    button.style.transform =
+                      "translateX(" + (ev.clientX - x) + "px)";
+                  };
+                  button.onpointercancel = clean;
+                  button.onpointerup = (ev) => {
+                    clean();
+                    const delta = Math.max(
+                      -l.start,
+                      Math.min(
+                        duration - l.end,
+                        (duration * (ev.clientX - x)) / w,
+                      ),
+                    );
+                    if (Math.abs(delta) > 0.01) shiftLayer(l.id, delta);
+                  };
                 }}
               >
-                {s.text}
+                {l.locked ? "🔒 " : ""}
+                {l.muted ? "M · " : ""}
+                {l.name}
+                {l.keys.map((k) => (
+                  <span
+                    key={k.time}
+                    title={time(k.time)}
+                    style={{
+                      position: "absolute",
+                      left:
+                        ((k.time - l.start) / (l.end - l.start)) * 100 + "%",
+                      color: "#fed576",
+                    }}
+                  >
+                    ◆
+                  </span>
+                ))}
               </button>
-            ))}
-          </div>
+            </div>
+          ))}
           <div className="clipRow">
             {spans.map(({ start, c }, i) => (
               <button

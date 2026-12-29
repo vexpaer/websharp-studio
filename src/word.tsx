@@ -1,3 +1,10 @@
+import { Tools } from "./actions";
+import {
+  wordTools,
+  enrichWord,
+  reopenReview,
+  type WordNotes,
+} from "./wordFeatures";
 import { useStudio, action, num, str } from "./studioBridge";
 import { useDisk, openAction, type Target } from "./disk";
 import { wordSave } from "./docx";
@@ -75,6 +82,7 @@ const Typography = TextStyle.extend({
 });
 
 const sample = () => ({
+  annotations: undefined as WordNotes | undefined,
   source: undefined as undefined | { html: string; bytes: ArrayBuffer },
   title: L("海岸观察笔记", "Coastal Field Notes"),
   html: L(
@@ -169,12 +177,19 @@ function Writer({
           "</article>",
         ]);
       }
-      return wordSave(d.html, d.title, d.source);
+      return enrichWord(
+        await wordSave(d.html, d.title, d.source),
+        d.annotations,
+      );
     },
   );
   async function openWord(f: File, target?: Target) {
-    const html = await readDoc(f),
-      bytes = /\.docx$/i.test(f.name) ? await f.arrayBuffer() : undefined;
+    const review = /\.docx$/i.test(f.name)
+      ? await reopenReview(await f.arrayBuffer())
+      : undefined;
+    const html = await readDoc(
+      review?.notes.length ? new File([review.bytes], f.name) : f,
+    );
     if (
       !confirm(
         t(
@@ -184,7 +199,14 @@ function Writer({
       )
     )
       throw new DOMException("Cancelled", "AbortError");
-    load(f.name.replace(/\.[^.]+$/, ""), html, target, f, bytes);
+    load(
+      f.name.replace(/\.[^.]+$/, ""),
+      html,
+      target,
+      f,
+      review?.bytes,
+      review?.notes,
+    );
   }
   function matches(term: string) {
     const hits: { from: number; to: number }[] = [];
@@ -225,7 +247,24 @@ function Writer({
   };
   const pages = () =>
     Math.max(1, Math.ceil((editor?.view.dom.scrollHeight || 0) / 971));
+  const more = wordTools(editor, p.data.annotations ?? [], (annotations) =>
+    p.change((d) => ({ ...d, annotations })),
+  );
   useStudio("word", {
+    checkpoint: () => p.data,
+    restore: (x) => {
+      const draft = x as typeof p.data;
+      editor!.commands.setContent(draft.html, false);
+      p.change(draft);
+    },
+    locate: (path) => {
+      const n = Number(path.split(" ")[1]);
+      document
+        .querySelectorAll(".ProseMirror p,.ProseMirror h1,.ProseMirror h2")
+        [n - 1]?.scrollIntoView({ block: "center" });
+    },
+    preview: () => document.querySelector(".ProseMirror"),
+
     key: p.instance,
     ready: !!editor,
     version: p.data,
@@ -238,6 +277,7 @@ function Writer({
       disk: disk.statusKey,
     }),
     commands: {
+      ...more,
       openFile: openAction(disk, openWord),
       paragraph: action(
         "Change block at pos. Optional text, level (0 paragraph, 1-3 heading).",
@@ -319,11 +359,17 @@ function Writer({
     target?: Target,
     file?: File,
     bytes?: ArrayBuffer,
+    annotations?: WordNotes,
   ) {
     const original = ed.getHTML();
     ed.commands.setContent(html);
     html = ed.getHTML();
-    const data = { title, html, source: bytes ? { bytes, html } : undefined };
+    const data = {
+      title,
+      html,
+      annotations,
+      source: bytes ? { bytes, html } : undefined,
+    };
     if (disk.bind(file ? data : undefined, target, file)) p.replace(data);
     else ed.commands.setContent(original);
   }
@@ -422,7 +468,11 @@ function Writer({
         )}
         <Export
           items={{
-            [title + ".docx"]: () => writeDoc(ed.getHTML(), title),
+            [title + ".docx"]: async () =>
+              enrichWord(
+                await wordSave(ed.getHTML(), title, p.data.source),
+                p.data.annotations,
+              ),
             [title + ".html"]: async () =>
               new Blob(
                 [
@@ -436,6 +486,7 @@ function Writer({
               new Blob([ed.getText()], { type: "text/plain" }),
           }}
         />
+        <Tools tools={more} />
       </Header>
       <div
         className="toolbar"

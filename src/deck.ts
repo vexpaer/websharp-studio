@@ -1,3 +1,12 @@
+import {
+  scatterX,
+  series,
+  type Plot,
+  preview,
+  prepareSlides,
+  addGraphic,
+  parseChart,
+} from "./pptParts";
 import pptxgen from "pptxgenjs";
 import JSZip from "jszip";
 import { uid } from "./common";
@@ -22,9 +31,19 @@ export type Item = {
   fy?: number;
   group?: string;
   sourceIndex?: number;
+  plot?: Plot;
+  repeated?: "logo" | "footer";
 };
-export type Slide = { id: string; bg: string; items: Item[]; notes: string };
+export type Slide = {
+  cloneOf?: string;
+  id: string;
+  bg: string;
+  items: Item[];
+  notes: string;
+};
 export type Deck = {
+  theme?: { font: string; color: string };
+  repeated?: Item[];
   title: string;
   slides: Slide[];
   source?: {
@@ -171,6 +190,11 @@ export async function exportDeck(deck: Deck) {
   ppt.layout = "LAYOUT_WIDE";
   ppt.title = deck.title;
   ppt.author = "Web#";
+  if (deck.theme)
+    ppt.theme = {
+      headFontFace: deck.theme.font,
+      bodyFontFace: deck.theme.font,
+    };
   for (const page of deck.slides) {
     const s = ppt.addSlide();
     s.background = { color: page.bg.slice(1) };
@@ -184,10 +208,27 @@ export async function exportDeck(deck: Deck) {
         rotate: it.rotate,
       };
       const color = it.color.slice(1);
-      if (it.kind === "text")
+      if (it.plot) {
+        const data = series(it.plot.csv);
+        if (it.plot.kind === "scatter")
+          s.addChart(
+            ppt.ChartType.scatter,
+            [
+              { name: "X", values: scatterX(data[0].labels) },
+              ...data.map(({ name, values }) => ({ name, values })),
+            ],
+            { ...o, showLegend: true, lineSize: 0, lineDataSymbol: "circle" },
+          );
+        else
+          s.addChart(
+            it.plot.kind === "line" ? ppt.ChartType.line : ppt.ChartType.bar,
+            data,
+            { ...o, showLegend: true, barDir: "col" },
+          );
+      } else if (it.kind === "text")
         s.addText(it.value, {
           ...o,
-          fontFace: "Microsoft YaHei",
+          fontFace: deck.theme?.font ?? "Microsoft YaHei",
           fontSize: it.size * 0.75,
           bold: it.bold,
           italic: it.italic,
@@ -291,6 +332,29 @@ export async function importDeck(file: File): Promise<Deck> {
     const tree = one(doc, "spTree");
     if (!tree) continue;
     for (const [sourceIndex, el] of [...tree.children].entries()) {
+      if (el.localName === "graphicFrame" && one(el, "chart")) {
+        const plot = await parseChart(
+          zip,
+          resolvePart(rel(attr(one(el, "chart"), "r:id"))),
+        ).catch(() => undefined);
+        if (plot)
+          try {
+            const tr = one(el, "xfrm"),
+              o = one(tr, "off"),
+              e = one(tr, "ext");
+            const it = shape(
+              "image",
+              +attr(o, "x") * sx,
+              +attr(o, "y") * sy,
+              +attr(e, "cx") * sx,
+              +attr(e, "cy") * sy,
+              "#222222",
+              preview(plot),
+            );
+            page.items.push({ ...it, plot, sourceIndex });
+          } catch {}
+        continue;
+      }
       if (!["pic", "sp"].includes(el.localName)) continue;
       const tr = one(el, "xfrm");
       if (!tr) continue;
@@ -379,7 +443,7 @@ async function patchDeck(
   deck: Deck,
   src: NonNullable<Deck["source"]>,
 ): Promise<Blob | null> {
-  if (deck.slides.length !== src.pages.length) return null;
+
   const zip = await JSZip.loadAsync(src.bytes);
   const load = async (path: string) =>
     new DOMParser().parseFromString(
@@ -412,20 +476,40 @@ async function patchDeck(
     }
     return true;
   }
-  const index = src.pages.map((s) => s.original.id);
-  if (deck.slides.some((s) => !index.includes(s.id))) return null;
-  if (deck.slides.some((s, i) => s.id !== index[i])) {
-    const path = "ppt/presentation.xml",
-      doc = await load(path),
-      list = one(doc, "sldIdLst"),
-      nodes = all(list, "sldId");
-    for (const s of deck.slides) list.append(nodes[index.indexOf(s.id)]);
-    save(path, doc);
+  const prepared = await prepareSlides(deck, src, zip);
+  if (!prepared) return null;
+  async function graphic(it: Item, path: string) {
+    const tmp = await exportDeck({
+      title: "Graphic",
+      slides: [
+        slide("#ffffff", [
+          {
+            ...it,
+            x: it.x / (9525 * src.sx),
+            y: it.y / (9525 * src.sy),
+            w: it.w / (9525 * src.sx),
+            h: it.h / (9525 * src.sy),
+          },
+        ]),
+      ],
+    });
+    const part = await JSZip.loadAsync(await tmp.arrayBuffer());
+    const temp = new DOMParser().parseFromString(
+      await part.file("ppt/slides/slide1.xml")!.async("string"),
+      "application/xml",
+    );
+    const elem = one(
+      temp,
+      it.plot ? "graphicFrame" : it.kind === "image" ? "pic" : "sp",
+    );
+    if (it.kind === "image")
+      await addGraphic(zip, path, elem, it.value, it.plot, part);
+    return elem;
   }
   for (const page of deck.slides) {
-    const { path, notes, original } = src.pages[index.indexOf(page.id)];
+    const { path, notes, original } = prepared.get(page.id)!;
     if (JSON.stringify(page) === JSON.stringify(original)) continue;
-    if (page.bg !== original.bg) return null;
+
     if (page.notes !== original.notes) {
       if (!notes || !zip.file(notes)) return null;
       const xml = await load(notes),
@@ -438,6 +522,17 @@ async function patchDeck(
     const doc = await load(path),
       tree = one(doc, "spTree"),
       children = [...tree.children];
+    if (page.bg !== original.bg) {
+      const parent = one(doc, "cSld"),
+        bg = new DOMParser().parseFromString(
+          '<p:bg xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:bgPr><a:solidFill><a:srgbClr val="' +
+            page.bg.slice(1) +
+            '"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>',
+          "application/xml",
+        ).documentElement;
+      one(parent, "bg")?.remove();
+      parent.prepend(doc.importNode(bg, true));
+    }
     const before = original.items.filter((x) =>
       page.items.some((y) => y.id === x.id),
     );
@@ -450,15 +545,56 @@ async function patchDeck(
         continue;
       }
       if (
+        it.kind === "image" &&
+        (it.value !== old.value ||
+          it.plot?.csv !== old.plot?.csv ||
+          it.fx !== old.fx ||
+          it.fy !== old.fy ||
+          it.fit !== old.fit)
+      ) {
+        if (
+          it.plot ||
+          it.fit !== old.fit ||
+          it.fx !== old.fx ||
+          it.fy !== old.fy
+        ) {
+          const fresh = await graphic(it, path);
+          one(fresh, "cNvPr").setAttribute(
+            "id",
+            one(el, "cNvPr").getAttribute("id")!,
+          );
+          el.replaceWith(doc.importNode(fresh, true));
+          continue;
+        }
+        await addGraphic(zip, path, el, it.value);
+      }
+      if (it.color !== old.color && it.kind === "text") {
+        const styles = all(el, "rPr");
+        if (!styles.length) return null;
+        for (const style of styles) {
+          const ns = style.namespaceURI,
+            fill = doc.createElementNS(ns, "a:solidFill"),
+            rgb = doc.createElementNS(ns, "a:srgbClr");
+          rgb.setAttribute("val", it.color.slice(1));
+          fill.append(rgb);
+          one(style, "solidFill")?.remove();
+          style.prepend(fill);
+        }
+      }
+      if (
         it.kind !== old.kind ||
         it.fit !== old.fit ||
         it.fx !== old.fx ||
         it.fy !== old.fy ||
-        it.color !== old.color ||
+        (it.kind !== "text" && it.color !== old.color) ||
         it.align !== old.align
       )
         return null;
-      if (it.value !== old.value && (it.kind !== "text" || !text(el, it.value)))
+      if (
+        it.kind !== "image" &&
+        it.value !== old.value &&
+        (it.kind !== "text" || !text(el, it.value))
+      )
         return null;
       const tr = one(el, "xfrm"),
         off = one(tr, "off"),
@@ -492,35 +628,13 @@ async function patchDeck(
     }
     const added = page.items.slice(before.length);
     if (added.length) {
-      if (added.some((x) => x.kind === "image")) return null;
-      const scaleX = 1 / (9525 * src.sx),
-        scaleY = 1 / (9525 * src.sy);
-      const tmp = await exportDeck({
-        title: "Added",
-        slides: [
-          slide(
-            "#ffffff",
-            added.map((it) => ({
-              ...it,
-              x: it.x * scaleX,
-              y: it.y * scaleY,
-              w: it.w * scaleX,
-              h: it.h * scaleY,
-            })),
-          ),
-        ],
-      });
-      const part = await JSZip.loadAsync(await tmp.arrayBuffer());
-      const newXml = new DOMParser().parseFromString(
-        await part.file("ppt/slides/slide1.xml")!.async("string"),
-        "application/xml",
-      );
       let next =
         Math.max(
           1,
           ...all(tree, "cNvPr").map((x) => Number(x.getAttribute("id"))),
         ) + 1;
-      for (const shape of all(newXml, "sp")) {
+      for (const it of added) {
+        const shape = await graphic(it, path);
         one(shape, "cNvPr").setAttribute("id", String(next++));
         tree.append(doc.importNode(shape, true));
       }

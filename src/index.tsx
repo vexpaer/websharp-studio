@@ -1,5 +1,14 @@
-import {useStudio,useStudioConnection,client,action,str,closePeers} from "./studioBridge";
-import {keys} from "idb-keyval";
+import { Tools } from "./actions";
+import { useHub } from "./projectHub";
+import {
+  useStudio,
+  useStudioConnection,
+  client,
+  action,
+  str,
+  closePeers,
+} from "./studioBridge";
+import { keys } from "idb-keyval";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { probe, type ProbeResult } from "@websharp/sdk";
@@ -19,7 +28,6 @@ import {
   PenTool,
   Presentation,
   Search,
-  ShieldCheck,
   Sparkles,
   Sun,
   Table2,
@@ -27,7 +35,7 @@ import {
 import { useLang, type LangPref } from "./i18n";
 import "./index.css";
 
-type CategoryId = "all" | "ai-dev" | "creative" | "docs" | "security";
+type CategoryId = "all" | "ai-dev" | "creative" | "docs";
 type ViewMode = "gallery" | "table";
 type TagTone = "stone" | "blue" | "green" | "amber" | "rose";
 
@@ -132,26 +140,6 @@ const STUDIO_APPS: StudioApp[] = [
     nativeZh: "本机文件夹 JSON 双向同步",
     nativeEn: "Two-way local folder JSON sync",
     keywords: "prompt notebook templates variables versions diff agent",
-  },
-  {
-    id: "quest",
-    file: "quest.html",
-    icon: ShieldCheck,
-    category: "security",
-    tagTone: "green",
-    nameZh: "权限试炼",
-    nameEn: "Permission Quest",
-    catZh: "安全与沙箱",
-    catEn: "Security & Sandbox",
-    descZh:
-      "5 关 60fps 互动小游戏，直观体验 probe 探测、应用私有目录、最小选区、OS 内核沙箱与实时撤权。",
-    descEn:
-      "Interactive 5-stage 60fps arcade demonstrating probe(), isolated app root, picker scope, OS sandbox, and revocation.",
-    browserZh: "60fps 试炼场与实时权限遥测",
-    browserEn: "60fps arcade & live protocol telemetry",
-    nativeZh: "全链路验证沙箱、进程、网络与撤权",
-    nativeEn: "Live sandbox, proc, network & revocation trials",
-    keywords: "game test sandbox security permissions demo quest",
   },
   {
     id: "video",
@@ -320,7 +308,13 @@ function StudioPortal() {
         app.catEn,
         app.descZh,
         app.descEn,
-        app.catZh,app.catEn,app.nativeZh,app.nativeEn,app.browserZh,app.browserEn,app.keywords,
+        app.catZh,
+        app.catEn,
+        app.nativeZh,
+        app.nativeEn,
+        app.browserZh,
+        app.browserEn,
+        app.keywords,
       ]
         .join(" ")
         .toLowerCase();
@@ -339,7 +333,13 @@ function StudioPortal() {
         app.nameEn,
         app.descZh,
         app.descEn,
-        app.catZh,app.catEn,app.nativeZh,app.nativeEn,app.browserZh,app.browserEn,app.keywords,
+        app.catZh,
+        app.catEn,
+        app.nativeZh,
+        app.nativeEn,
+        app.browserZh,
+        app.browserEn,
+        app.keywords,
       ]
         .join(" ")
         .toLowerCase();
@@ -352,7 +352,6 @@ function StudioPortal() {
     { id: "ai-dev", label: t("AI 与开发", "AI & Dev") },
     { id: "creative", label: t("设计与媒体", "Design & Media") },
     { id: "docs", label: t("文档与知识", "Docs & Notes") },
-    { id: "security", label: t("安全与沙箱", "Security") },
   ];
 
   const langOptions: { id: LangPref; label: string }[] = [
@@ -373,7 +372,11 @@ function StudioPortal() {
     return () => window.removeEventListener("focus", refresh);
   }, []);
   const [opening, setOpening] = useState(false);
-  async function launchFile() {
+  async function launchFile(
+    provided?: File,
+    existing?: FileSystemFileHandle,
+    override?: string,
+  ) {
     if (opening) return;
     setOpening(true);
     try {
@@ -382,16 +385,22 @@ function StudioPortal() {
           showOpenFilePicker?: () => Promise<FileSystemFileHandle[]>;
         }
       ).showOpenFilePicker;
-      const handle = picker ? (await picker())[0] : undefined;
-      const file = handle
-        ? await handle.getFile()
-        : await new Promise<File | undefined>((resolve) => {
-            const el = document.createElement("input");
-            el.type = "file";
-            el.onchange = () => resolve(el.files?.[0]);
-            el.oncancel = () => resolve(undefined);
-            el.click();
-          });
+      const handle = provided
+        ? existing
+        : picker
+          ? (await picker())[0]
+          : undefined;
+      const file =
+        provided ??
+        (handle
+          ? await handle.getFile()
+          : await new Promise<File | undefined>((resolve) => {
+              const el = document.createElement("input");
+              el.type = "file";
+              el.onchange = () => resolve(el.files?.[0]);
+              el.oncancel = () => resolve(undefined);
+              el.click();
+            }));
       if (!file) return;
       const name = file.name.toLowerCase();
       let app = /\.pptx$/.test(name)
@@ -413,6 +422,7 @@ function StudioPortal() {
           if (o.items && o.folders) app = "prompts";
           else if (o.artboard && o.shapes) app = "illustrator";
         } catch {}
+      if (override) app = override;
       const { target } = (await client("studio_open", { app })) as {
         target: unknown;
       };
@@ -432,6 +442,7 @@ function StudioPortal() {
         });
       }
     } catch (e) {
+      if (provided) throw e;
       if (!(e instanceof DOMException && e.name === "AbortError"))
         alert(String(e));
     } finally {
@@ -439,6 +450,7 @@ function StudioPortal() {
       closePeers();
     }
   }
+  const more = useHub(launchFile);
   useStudio("index", {
     key: "portal",
     version: query,
@@ -452,6 +464,7 @@ function StudioPortal() {
       localAccess: runtimeProbe?.localAccess,
     }),
     commands: {
+      ...more,
       search: action(
         "query: filter Studio apps",
         (a) => {
@@ -658,8 +671,8 @@ function StudioPortal() {
           <h1 className="ntTitle">Web# Studio</h1>
           <p className="ntLead">
             {t(
-              "八款零 CDN、开箱即用的单文件 HTML 应用套件。浏览器中即可直接创作；接入本机 Web# 运行时后，自动在 OS 内核沙箱内解锁本地文件、终端、FFmpeg 渲染与原生能力。",
-              "Eight standalone, zero-CDN single-HTML applications. Use instantly in any browser, or connect the Web# local runtime to unlock sandboxed local files, terminals, native rendering, and workflows.",
+              "七款零 CDN、开箱即用的单文件 HTML 应用套件。浏览器中即可直接创作；接入本机 Web# 运行时后，自动在 OS 内核沙箱内解锁本地文件、终端、FFmpeg 渲染与原生能力。",
+              "Seven standalone, zero-CDN single-HTML applications. Use instantly in any browser, or connect the Web# local runtime to unlock sandboxed local files, terminals, native rendering, and workflows.",
             )}
           </p>
         </section>
@@ -698,6 +711,7 @@ function StudioPortal() {
           </div>
 
           <div className="ntCalloutActions" style={{ flexWrap: "wrap" }}>
+            <Tools tools={more} label={t("项目工具", "Projects")} />
             <button
               disabled={opening}
               className="ntActionBtn primary"
@@ -714,9 +728,14 @@ function StudioPortal() {
             )}
             <button
               className="ntActionBtn"
-              onClick={connection?.disconnect ?? (() => window.dispatchEvent(new Event("studio-pair")))}
+              onClick={
+                connection?.disconnect ??
+                (() => window.dispatchEvent(new Event("studio-pair")))
+              }
             >
-              {connection ? t("断开 Agent", "Disconnect Agent") : t("连接 Agent", "Pair Agent")}
+              {connection
+                ? t("断开 Agent", "Disconnect Agent")
+                : t("连接 Agent", "Pair Agent")}
             </button>
             {drafts
               .slice()
@@ -762,14 +781,6 @@ function StudioPortal() {
                 ))}
               </select>
             )}
-            <a
-              id="portal-try-quest"
-              className="ntActionBtn primary"
-              href="quest.html"
-            >
-              <ShieldCheck />
-              <span>{t("体验权限试炼", "Try Permission Quest")}</span>
-            </a>
             <a
               id="portal-download-zip"
               style={
@@ -993,8 +1004,8 @@ function StudioPortal() {
             <div className="ntToggleBody">
               <p>
                 {t(
-                  "上方全部 8 款应用既托管在当前 GitHub Pages HTTPS 站点，也可以通过点击「下载离线包」获取 ",
-                  "All 8 applications above run directly on this HTTPS GitHub Pages site and are also packaged inside ",
+                  "上方全部 7 款应用既托管在当前 GitHub Pages HTTPS 站点，也可以通过点击「下载离线包」获取 ",
+                  "All 7 applications above run directly on this HTTPS GitHub Pages site and are also packaged inside ",
                 )}
                 <code>WebSharp-Studio.zip</code>
                 {t(
@@ -1103,7 +1114,6 @@ function StudioPortal() {
             >
               Studio Repo
             </a>
-            <a href="quest.html">{t("权限试炼", "Permission Quest")}</a>
             <a href="privacy.html">{t("隐私政策", "Privacy")}</a>
             <a
               style={

@@ -3,6 +3,9 @@ import { uid } from "./common";
 import { L } from "./i18n";
 import { scene } from "./scenes";
 export type Asset = {
+  proxy?: Blob;
+  missing?: boolean;
+  fingerprint?: string;
   id: string;
   name: string;
   type: "video" | "image" | "audio";
@@ -26,6 +29,9 @@ export type Clip = {
   fit: boolean;
 };
 export type Caption = {
+  track?: string;
+  number?: string;
+  settings?: string;
   id: string;
   text: string;
   start: number;
@@ -34,7 +40,70 @@ export type Caption = {
   y: number;
   color: string;
 };
+type Frame = {
+  time: number;
+  volume?: number;
+  x: number;
+  y: number;
+  scale: number;
+  opacity: number;
+  smooth: boolean;
+};
+export type Layer = {
+  offset?: number;
+  id: string;
+  asset: string;
+  name: string;
+  start: number;
+  end: number;
+  volume: number;
+  locked: boolean;
+  muted: boolean;
+  keys: Frame[];
+} & Omit<Frame, "time" | "smooth">;
+export function interpolate(l: Layer, t: number) {
+  const a = l.keys.filter((k) => k.time <= t).at(-1),
+    b = l.keys.find((k) => k.time > t);
+  if (!a || !b) {
+    const k = a || b;
+    return k ? { ...k, volume: k.volume ?? l.volume } : l;
+  }
+  const u = (t - a.time) / (b.time - a.time),
+    q = b.smooth ? u * u * (3 - 2 * u) : u;
+  const val = (x: keyof Pick<Frame, "x" | "y" | "scale" | "opacity">) =>
+    a[x] + (b[x] - a[x]) * q;
+  return {
+    volume:
+      (a.volume ?? l.volume) +
+      ((b.volume ?? l.volume) - (a.volume ?? l.volume)) * q,
+    x: val("x"),
+    y: val("y"),
+    scale: val("scale"),
+    opacity: val("opacity"),
+  };
+}
+export function duckAt(f: Film, t: number) {
+  if (!f.voice || f.duck === undefined) return 1;
+  const length = f.assets.find((x) => x.id === f.voice!.asset)?.duration ?? 0,
+    dt = t - f.voice.start;
+  return (
+    1 -
+    (1 - f.duck) *
+      Math.max(
+        0,
+        Math.min(1, dt / 0.18, (length - dt - (f.voice.offset ?? 0)) / 0.3),
+      )
+  );
+}
+export async function fingerprint(file: Blob) {
+  const bytes = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
+  );
+  return Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
+}
 export type Film = {
+  layers?: Layer[];
+  duck?: number;
   title: string;
   ratio: string;
   assets: Asset[];
@@ -170,6 +239,7 @@ export const time = (n: number) =>
 export type Media = {
   el: HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
   url: string;
+  blob?: Blob;
   source?: MediaElementAudioSourceNode;
   gain?: GainNode;
 };
@@ -196,7 +266,7 @@ export async function getMedia(a: Asset): Promise<Media> {
       el.src = url;
     });
   }
-  return { el, url };
+  return { el, url, blob: a.file };
 }
 export async function asset(file: File) {
   const type =
@@ -244,16 +314,41 @@ export class Player {
   ctx?: AudioContext;
   output?: MediaStreamAudioDestinationNode;
   constructor(public canvas: HTMLCanvasElement) {}
-  async sync(f: Film) {
+  async sync(f: Film, proxy = false) {
+    const assets = [...f.assets];
+    for (const l of f.layers ?? []) {
+      const a = f.assets.find((x) => x.id === l.asset);
+      if (a) assets.push({ ...a, id: l.id });
+    }
+    const source = (a: Asset) => (proxy && a.proxy ? a.proxy : a.file);
     for (const [id, m] of this.media)
-      if (!f.assets.some((a) => a.id === id)) {
+      if (
+        !assets.some((a) => a.id === id && !a.missing && source(a) === m.blob)
+      ) {
         if (m.el instanceof HTMLMediaElement) m.el.pause();
         m.source?.disconnect();
         URL.revokeObjectURL(m.url);
         this.media.delete(id);
       }
-    for (const a of f.assets)
-      if (!this.media.has(a.id)) this.media.set(a.id, await getMedia(a));
+    for (const a of assets)
+      if (!a.missing && !this.media.has(a.id))
+        this.media.set(a.id, await getMedia({ ...a, file: source(a) }));
+  }
+  async settle() {
+    for (const { el } of this.media.values())
+      if (el instanceof HTMLVideoElement && el.seeking) {
+        await new Promise<void>((yes, no) => {
+          const timer = setTimeout(() => no(Error("Seek timeout")), 8000);
+          el.addEventListener(
+            "seeked",
+            () => {
+              clearTimeout(timer);
+              yes();
+            },
+            { once: true },
+          );
+        });
+      }
   }
   async unlock() {
     this.ctx ??= new AudioContext();
@@ -286,12 +381,29 @@ export class Player {
     for (const [id, media] of this.media) {
       const el = media.el;
       if (!(el instanceof HTMLMediaElement)) continue;
+      const track = f.layers?.find((l) => l.id === id);
+      if (track) {
+        const dt = t - track.start + (track.offset ?? 0);
+        if (t < track.start || dt < 0 || t >= track.end || dt >= el.duration) {
+          el.pause();
+          continue;
+        }
+        if (media.gain)
+          media.gain.gain.value = track.muted
+            ? 0
+            : interpolate(track, t).volume;
+        if (!el.seeking && Math.abs(el.currentTime - dt) > (play ? 0.16 : 0.01))
+          el.currentTime = dt;
+        if (play && el.paused) void el.play().catch(() => {});
+        if (!play) el.pause();
+        continue;
+      }
       const voice = f.voice?.asset === id ? f.voice : undefined,
         music = id === f.music || !!voice,
         at = voice
-          ? t - voice.start
+          ? t - voice.start + (voice.offset ?? 0)
           : music
-            ? t - f.musicStart
+            ? t - f.musicStart + (f.musicOffset ?? 0)
             : c
               ? c.start + local * c.speed
               : 0;
@@ -304,7 +416,7 @@ export class Player {
         media.gain.gain.value = voice
           ? voice.volume
           : music
-            ? f.volume
+            ? f.volume * duckAt(f, t)
             : c!.volume * fade;
       if (Math.abs(el.currentTime - at) > (play ? 0.16 : 0.028) && !el.seeking)
         el.currentTime = at;
@@ -342,6 +454,41 @@ export class Player {
         (h - sourceH * k) / 2,
         sourceW * k,
         sourceH * k,
+      );
+      ctx.restore();
+    }
+    if (c && !m) {
+      ctx.fillStyle = "#f4c173";
+      ctx.font = "28px system-ui";
+      ctx.fillText(
+        "离线素材 / Offline · " +
+          (f.assets.find((a) => a.id === c.asset)?.name ?? ""),
+        20,
+        50,
+      );
+    }
+    for (const l of f.layers ?? []) {
+      if (t < l.start || t >= l.end) continue;
+      const image = this.media.get(l.id)?.el;
+      if (!image || image instanceof HTMLAudioElement) continue;
+      const sw =
+          image instanceof HTMLVideoElement
+            ? image.videoWidth
+            : image.naturalWidth,
+        sh =
+          image instanceof HTMLVideoElement
+            ? image.videoHeight
+            : image.naturalHeight;
+      const frame = interpolate(l, t),
+        k = frame.scale * Math.min(w / sw, h / sh);
+      ctx.save();
+      ctx.globalAlpha = frame.opacity;
+      ctx.drawImage(
+        image,
+        w * frame.x - (sw * k) / 2,
+        h * frame.y - (sh * k) / 2,
+        sw * k,
+        sh * k,
       );
       ctx.restore();
     }
@@ -383,6 +530,10 @@ export class Player {
 }
 export async function pack(f: Film) {
   const zip = new JSZip();
+  const fingerprints = new Map<string, string>();
+  for (const a of f.assets)
+    if (f.referenceMedia && a.file)
+      fingerprints.set(a.id, a.fingerprint ?? (await fingerprint(a.file)));
   const external = (a: Asset) =>
     f.referenceMedia &&
     a.file &&
@@ -394,7 +545,13 @@ export async function pack(f: Film) {
       ...f,
       assets: f.assets.map((a) => ({
         ...a,
-        linkedSize: external(a) ? a.file?.size : undefined,
+        proxy: undefined,
+        fingerprint: fingerprints.get(a.id) ?? a.fingerprint,
+        linkedSize: a.missing
+          ? a.linkedSize
+          : external(a)
+            ? a.file?.size
+            : undefined,
         file: external(a) ? undefined : a.file?.type,
       })),
     }),
@@ -416,15 +573,20 @@ export async function unpack(
     throw Error(L("工程格式有误", "Invalid project file format"));
   const missing = f.assets.filter((a) => a.linkedSize !== undefined);
   if (missing.length) {
-    const files = (await relink?.(missing.map((a) => a.name))) ?? [];
+    const files =
+      (await relink?.(missing.map((a) => a.name)).catch(() => [])) ?? [];
     for (const a of missing) {
       const found = files.filter(
         (file) => file.name === a.name && file.size === a.linkedSize,
       );
-      if (found.length !== 1)
-        throw Error(
-          L("缺少或重名的素材 ", "Missing or ambiguous media ") + a.name,
-        );
+      if (
+        found.length !== 1 ||
+        (a.fingerprint && (await fingerprint(found[0])) !== a.fingerprint)
+      ) {
+        a.missing = true;
+        continue;
+      }
+      a.missing = false;
       a.file = found[0];
     }
   }
@@ -513,6 +675,15 @@ export function excerpt(f: Film, from: number, to: number) {
   return {
     ...f,
     clips,
+    layers: f.layers
+      ?.filter((l) => l.end > from && l.start < to)
+      .map((l) => ({
+        ...l,
+        start: Math.max(0, l.start - from),
+        end: Math.min(to, l.end) - from,
+        offset: (l.offset ?? 0) + Math.max(0, from - l.start),
+        keys: l.keys.map((k) => ({ ...k, time: k.time - from })),
+      })),
     voice: f.voice
       ? {
           ...f.voice,

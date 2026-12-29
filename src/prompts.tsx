@@ -1,5 +1,15 @@
-import {action,useStudio,str,obj,client,closePeers} from "./studioBridge";
-import {useDisk,openAction,type Target} from "./disk";
+import { Tools } from "./actions";
+import { labTools, expand, type Lab, checkInputs } from "./promptLab";
+import type { Actions } from "./actions";
+import {
+  action,
+  useStudio,
+  str,
+  obj,
+  client,
+  closePeers,
+} from "./studioBridge";
+import { useDisk, openAction, type Target } from "./disk";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -67,8 +77,8 @@ interface PromptBlock {
   enabled: boolean;
 }
 
-interface PromptVersion {
-  inputs?:Pick<PromptItem,"varValues"|"modelHint"|"presets">;
+interface PromptVersion extends Pick<Lab, "pieces" | "rules" | "required"> {
+  inputs?: Pick<PromptItem, "varValues" | "modelHint" | "presets">;
   id: string;
   version: number;
   note: string;
@@ -84,7 +94,7 @@ interface VariablePreset {
   values: Record<string, string>;
 }
 
-interface PromptItem {
+interface PromptItem extends Lab {
   id: string;
   title: string;
   description: string;
@@ -119,13 +129,14 @@ interface PromptLibrary {
 }
 
 interface DetectedVar {
-  conflict?:boolean;
+  conflict?: boolean;
   name: string;
   defaultValue: string;
 }
 
 const THEME_KEY = "websharp.prompts.theme";
-const VAR_REGEX = /\{\{\s*([a-zA-Z0-9_\u4e00-\u9fa5.-]+)(?:\s*:\s*([^}]*))?\s*\}\}/g;
+const VAR_REGEX =
+  /\{\{\s*([a-zA-Z0-9_\u4e00-\u9fa5.-]+)(?:\s*:\s*([^}]*))?\s*\}\}/g;
 
 function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -154,7 +165,10 @@ function serializePromptBody(
   if (mode === "single") return content;
   return blocks
     .filter((b) => b.enabled)
-    .map((b) => `[${b.role.toUpperCase()}${b.label ? " · " + b.label : ""}]\n${b.content}`)
+    .map(
+      (b) =>
+        `[${b.role.toUpperCase()}${b.label ? " · " + b.label : ""}]\n${b.content}`,
+    )
     .join("\n\n---\n\n");
 }
 
@@ -166,7 +180,8 @@ function extractVariables(item: PromptItem): DetectedVar[] {
           .filter((b) => b.enabled)
           .map((b) => b.content)
           .join("\n");
-  const seen = new Map<string, string>(),conflicts=new Set<string>();
+  const seen = new Map<string, string>(),
+    conflicts = new Set<string>();
   let match: RegExpExecArray | null;
   VAR_REGEX.lastIndex = 0;
   while ((match = VAR_REGEX.exec(source)) !== null) {
@@ -176,7 +191,8 @@ function extractVariables(item: PromptItem): DetectedVar[] {
     else if (!seen.get(name) && def) seen.set(name, def);
     else if (def && seen.get(name) !== def) conflicts.add(name);
   }
-  return Array.from(seen.entries()).map(([name, defaultValue]) => ({conflict:conflicts.has(name),
+  return Array.from(seen.entries()).map(([name, defaultValue]) => ({
+    conflict: conflicts.has(name),
     name,
     defaultValue,
   }));
@@ -191,20 +207,28 @@ function valuesFor(item: PromptItem) {
     ]),
   );
 }
-function renderTemplate(
-  text: string,
-  values: Record<string, string>,
-): string {
+function renderTemplate(text: string, values: Record<string, string>): string {
   return text.replace(VAR_REGEX, (_, rawName: string, rawDef?: string) => {
     const name = rawName.trim();
-    const userVal = Object.hasOwn(values,name)?values[name]:undefined;
+    const userVal = Object.hasOwn(values, name) ? values[name] : undefined;
     if (userVal !== undefined && userVal !== "") return userVal;
     if (rawDef !== undefined && rawDef.trim() !== "") return rawDef.trim();
     return `{{${name}}}`;
   });
 }
 
+function normalized(item: PromptItem) {
+  return {
+    ...item,
+    content: expand(item, item.content),
+    blocks: item.blocks.map((b) => ({
+      ...b,
+      content: expand(item, b.content),
+    })),
+  };
+}
 function renderItemText(item: PromptItem): string {
+  item = normalized(item);
   if (item.mode === "single") {
     return renderTemplate(item.content, valuesFor(item));
   }
@@ -217,9 +241,14 @@ function renderItemText(item: PromptItem): string {
     .join("\n\n");
 }
 
-function renderOpenAIMessages(item: PromptItem): { role: PromptRole; content: string }[] {
+function renderOpenAIMessages(
+  item: PromptItem,
+): { role: PromptRole; content: string }[] {
+  item = normalized(item);
   if (item.mode === "single") {
-    return [{ role: "user", content: renderTemplate(item.content, valuesFor(item)) }];
+    return [
+      { role: "user", content: renderTemplate(item.content, valuesFor(item)) },
+    ];
   }
   return item.blocks
     .filter((b) => b.enabled && b.content.trim())
@@ -244,9 +273,21 @@ function formatRelativeTime(ts: number, lang: "zh" | "en"): string {
 function defaultFolders(): PromptFolder[] {
   return [
     { id: "system", name: L("系统提示词", "System Prompts"), builtin: true },
-    { id: "coding", name: L("编程与工程", "Coding & Engineering"), builtin: true },
-    { id: "writing", name: L("写作与翻译", "Writing & Translation"), builtin: true },
-    { id: "analysis", name: L("分析与结构化", "Analysis & Extraction"), builtin: true },
+    {
+      id: "coding",
+      name: L("编程与工程", "Coding & Engineering"),
+      builtin: true,
+    },
+    {
+      id: "writing",
+      name: L("写作与翻译", "Writing & Translation"),
+      builtin: true,
+    },
+    {
+      id: "analysis",
+      name: L("分析与结构化", "Analysis & Extraction"),
+      builtin: true,
+    },
     { id: "design", name: L("产品与设计", "Product & Design"), builtin: true },
   ];
 }
@@ -354,7 +395,10 @@ function createSampleLibrary(): PromptLibrary {
         {
           id: "v-rev-2",
           version: 2,
-          note: L("加入仓库上下文与发布结论", "Added repo context & ship/no-ship verdict"),
+          note: L(
+            "加入仓库上下文与发布结论",
+            "Added repo context & ship/no-ship verdict",
+          ),
           createdAt: now - 3600_000 * 4,
           mode: "chat",
           content: serializePromptBody("chat", "", reviewBlocksV2),
@@ -418,7 +462,10 @@ function createSampleLibrary(): PromptLibrary {
           blocks: [],
         },
       ],
-      notes: L("适合直接发送到 Web# Agent 执行只读诊断。", "Great to send directly to Web# Agent for read-only diagnosis."),
+      notes: L(
+        "适合直接发送到 Web# Agent 执行只读诊断。",
+        "Great to send directly to Web# Agent for read-only diagnosis.",
+      ),
       uses: 9,
       createdAt: now - 86400_000 * 4,
       updatedAt: now - 3600_000 * 9,
@@ -457,8 +504,10 @@ function createSampleLibrary(): PromptLibrary {
       ],
       varValues: {
         audience: "core runtime & frontend maintainers",
-        feature: "Multi-agent Swarm mode with shared board & isolated task shards",
-        constraints: "Runs inside single-HTML Studio with OpenAI-compatible streaming APIs",
+        feature:
+          "Multi-agent Swarm mode with shared board & isolated task shards",
+        constraints:
+          "Runs inside single-HTML Studio with OpenAI-compatible streaming APIs",
       },
       presets: [],
       versions: [],
@@ -494,7 +543,8 @@ Rules:
       varValues: {
         target_lang: "English",
         tone: "concise developer docs",
-        source_text: "连接本机后，Agent 支持在工作区内读写文件、审查 Diff 并启动蜂群协作。",
+        source_text:
+          "连接本机后，Agent 支持在工作区内读写文件、审查 Diff 并启动蜂群协作。",
       },
       presets: [],
       versions: [],
@@ -535,8 +585,10 @@ Rules:
         },
       ],
       varValues: {
-        schema: '{ "owner": "string", "deadline": "YYYY-MM-DD | null", "action_items": ["string"] }',
-        raw_text: "Alex will finish the Illustrator export tests by Friday and tag v0.1.0 next week.",
+        schema:
+          '{ "owner": "string", "deadline": "YYYY-MM-DD | null", "action_items": ["string"] }',
+        raw_text:
+          "Alex will finish the Illustrator export tests by Friday and tag v0.1.0 next week.",
       },
       presets: [],
       versions: [],
@@ -680,7 +732,9 @@ function PromptNotebook() {
   const [snapshotNote, setSnapshotNote] = useState("");
   const [compareVersionId, setCompareVersionId] = useState<string>("");
   const [copiedKey, setCopiedKey] = useState<string>("");
-  const [multilineVars, setMultilineVars] = useState<Record<string, boolean>>({});
+  const [multilineVars, setMultilineVars] = useState<Record<string, boolean>>(
+    {},
+  );
   const disk = useDisk(
     lib,
     "websharp-prompts.json",
@@ -706,6 +760,7 @@ function PromptNotebook() {
       )
     )
       throw Error(t("提示词库无效", "Invalid library"));
+    for (const item of x.items) normalized(item);
     if (!confirm(t("打开并替换当前提示词库？", "Replace this library?")))
       throw new DOMException("Cancelled", "AbortError");
     if (disk.bind(x, target, file)) project.replace(x);
@@ -713,7 +768,9 @@ function PromptNotebook() {
 
   const searchRef = useRef<HTMLInputElement>(null);
   const singleEditorRef = useRef<HTMLTextAreaElement>(null);
-  const varInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
+  const varInputRefs = useRef<
+    Record<string, HTMLInputElement | HTMLTextAreaElement | null>
+  >({});
 
   useEffect(() => {
     document.body.dataset.theme = theme;
@@ -735,9 +792,7 @@ function PromptNotebook() {
       setCompareVersionId("");
       return;
     }
-    if (
-      !activeItem.versions.some((v) => v.id === compareVersionId)
-    ) {
+    if (!activeItem.versions.some((v) => v.id === compareVersionId)) {
       const latest = activeItem.versions[activeItem.versions.length - 1];
       setCompareVersionId(latest ? latest.id : "");
     }
@@ -786,7 +841,8 @@ function PromptNotebook() {
 
     return [...list].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sortMode === "uses") return b.uses - a.uses || b.updatedAt - a.updatedAt;
+      if (sortMode === "uses")
+        return b.uses - a.uses || b.updatedAt - a.updatedAt;
       if (sortMode === "title") return a.title.localeCompare(b.title);
       if (sortMode === "starred") {
         if (a.starred !== b.starred) return a.starred ? -1 : 1;
@@ -809,13 +865,20 @@ function PromptNotebook() {
   const rawBodyText = useMemo(
     () =>
       activeItem
-        ? serializePromptBody(activeItem.mode, activeItem.content, activeItem.blocks)
+        ? serializePromptBody(
+            activeItem.mode,
+            activeItem.content,
+            activeItem.blocks,
+          )
         : "",
     [activeItem],
   );
 
   const rawTokens = useMemo(() => estimateTokens(rawBodyText), [rawBodyText]);
-  const renderedTokens = useMemo(() => estimateTokens(renderedText), [renderedText]);
+  const renderedTokens = useMemo(
+    () => estimateTokens(renderedText),
+    [renderedText],
+  );
 
   const activeDiff = useMemo(() => {
     if (!activeItem || !compareVersionId) return null;
@@ -835,10 +898,7 @@ function PromptNotebook() {
     project.change(fn, remember);
   }
 
-  function updateActive(
-    fn: (item: PromptItem) => PromptItem,
-    remember = true,
-  ) {
+  function updateActive(fn: (item: PromptItem) => PromptItem, remember = true) {
     if (!activeItem) return;
     const targetId = activeItem.id;
     updateLibrary(
@@ -854,7 +914,9 @@ function PromptNotebook() {
 
   function createNewPrompt(mode: PromptMode = "single") {
     const folderId =
-      filterView !== "all" && filterView !== "starred" && filterView !== "pinned"
+      filterView !== "all" &&
+      filterView !== "starred" &&
+      filterView !== "pinned"
         ? filterView
         : lib.folders[0]?.id || "system";
     const now = Date.now();
@@ -1017,6 +1079,9 @@ function PromptNotebook() {
     const snap: PromptVersion = {
       id: snapId,
       version: nextNum,
+      pieces: structuredClone(activeItem.pieces),
+      rules: structuredClone(activeItem.rules),
+      required: structuredClone(activeItem.required),
       note:
         (customNote ?? snapshotNote).trim() ||
         t(`快照 v${nextNum}`, `Snapshot v${nextNum}`),
@@ -1042,7 +1107,11 @@ function PromptNotebook() {
   function restoreVersion(ver: PromptVersion) {
     updateActive((it) => ({
       ...it,
-      ...structuredClone(ver.inputs??{}),mode: ver.mode,
+      pieces: structuredClone(ver.pieces),
+      rules: structuredClone(ver.rules),
+      required: structuredClone(ver.required),
+      ...structuredClone(ver.inputs ?? {}),
+      mode: ver.mode,
       content: ver.content,
       blocks: structuredClone(ver.blocks),
     }));
@@ -1093,7 +1162,7 @@ function PromptNotebook() {
   }
 
   async function copyText(key: string, text: string, countUse = true) {
-    if(countUse&&!checkVars())return;
+    if (countUse && !checkVars()) return;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -1101,7 +1170,12 @@ function PromptNotebook() {
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
-      const ok=document.execCommand("copy");ta.remove();if(!ok){notice(t("复制失败","Copy failed"));return}
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) {
+        notice(t("复制失败", "Copy failed"));
+        return;
+      }
     }
     if (countUse && activeItem) {
       updateActive((it) => ({ ...it, uses: it.uses + 1 }), false);
@@ -1113,6 +1187,15 @@ function PromptNotebook() {
 
   function checkVars() {
     if (!activeItem) return false;
+    const invalid = checkInputs(activeItem, valuesFor(activeItem));
+    if (invalid.length) {
+      notice(t("请检查变量 ", "Invalid variables ") + invalid.join(", "));
+      return false;
+    }
+    if (/\[\[[\w.-]+\]\]/.test(renderItemText(activeItem))) {
+      notice(t("未定义片段", "Unresolved snippet"));
+      return false;
+    }
     const values = valuesFor(activeItem),
       missing = detectedVars.find(
         (v) =>
@@ -1226,9 +1309,7 @@ function PromptNotebook() {
       activeItem.modelHint ? `\nModel: \`${activeItem.modelHint}\`` : "",
       "\n## Template\n",
       rawBodyText,
-      detectedVars.length
-        ? `\n## Rendered Preview\n\n${renderedText}`
-        : "",
+      detectedVars.length ? `\n## Rendered Preview\n\n${renderedText}` : "",
       activeItem.notes ? `\n## Notes\n\n${activeItem.notes}` : "",
     ].filter(Boolean);
     const slug =
@@ -1264,7 +1345,9 @@ function PromptNotebook() {
             const mergedFolders = [
               ...cur.folders,
               ...(Array.isArray(parsed.folders)
-                ? parsed.folders.filter((f: PromptFolder) => !folderIds.has(f.id))
+                ? parsed.folders.filter(
+                    (f: PromptFolder) => !folderIds.has(f.id),
+                  )
                 : []),
             ];
             return {
@@ -1319,7 +1402,21 @@ function PromptNotebook() {
     notice(t(`已导入「${title}」`, `Imported "${title}"`));
   }
 
+  const more: Actions = activeItem
+    ? labTools(
+        activeItem,
+        lib.items,
+        updateActive,
+        (items) => updateLibrary((x) => ({ ...x, items })),
+        renderItemText,
+        valuesFor,
+        renderOpenAIMessages,
+      )
+    : {};
   useStudio("prompts", {
+    checkpoint: () => lib,
+    restore: (state) => project.change(state as typeof lib),
+
     key: project.instance,
     ready: project.ready,
     version: lib,
@@ -1337,6 +1434,7 @@ function PromptNotebook() {
       disk: disk.statusKey,
     }),
     commands: {
+      ...more,
       openFile: openAction(disk, openLibrary),
       select: action("Choose a prompt by id", (a) => {
         if (!lib.items.some((x) => x.id === a.id))
@@ -1380,7 +1478,11 @@ function PromptNotebook() {
           searchRef.current?.focus();
           searchRef.current?.select();
         });
-      } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "s") {
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.altKey &&
+        e.key.toLowerCase() === "s"
+      ) {
         e.preventDefault();
         saveSnapshot();
       }
@@ -1390,9 +1492,7 @@ function PromptNotebook() {
   });
 
   const bodyClass =
-    "pnBody" +
-    (showLeft ? "" : " noLeft") +
-    (showRight ? "" : " noRight");
+    "pnBody" + (showLeft ? "" : " noLeft") + (showRight ? "" : " noRight");
 
   return (
     <div className="pnShell">
@@ -1401,10 +1501,20 @@ function PromptNotebook() {
         rename={(title) => updateLibrary((cur) => ({ ...cur, title }), false)}
         leading={
           <div className="line">
-            <button title={syncPath||"Ctrl+S"} onClick={()=>void disk.save()}><Save/>{disk.status}</button>
+            <button
+              title={syncPath || "Ctrl+S"}
+              onClick={() => void disk.save()}
+            >
+              <Save />
+              {disk.status}
+            </button>
             <Menu label={t("文件", "File")} side="left">
-              <button onClick={()=>run(()=>disk.pick(openLibrary))}>{t("打开提示词库…","Open library…")}</button>
-              <button onClick={()=>void disk.save(true)}>{t("另存为…","Save As…")}</button>
+              <button onClick={() => run(() => disk.pick(openLibrary))}>
+                {t("打开提示词库…", "Open library…")}
+              </button>
+              <button onClick={() => void disk.save(true)}>
+                {t("另存为…", "Save As…")}
+              </button>
               <button type="button" onClick={() => createNewPrompt("single")}>
                 <Plus /> {t("新建单模板提示词", "New Template Prompt")}
               </button>
@@ -1413,10 +1523,12 @@ function PromptNotebook() {
               </button>
               <hr />
               <button type="button" onClick={() => void importFile()}>
-                <Upload /> {t("导入 JSON / Markdown…", "Import JSON / Markdown…")}
+                <Upload />{" "}
+                {t("导入 JSON / Markdown…", "Import JSON / Markdown…")}
               </button>
               <button type="button" onClick={exportLibraryJson}>
-                <FileJson /> {t("导出全部提示词库 (.json)", "Export Library (.json)")}
+                <FileJson />{" "}
+                {t("导出全部提示词库 (.json)", "Export Library (.json)")}
               </button>
               <button
                 type="button"
@@ -1428,7 +1540,10 @@ function PromptNotebook() {
               {rt && (
                 <>
                   <hr />
-                  <button type="button" onClick={()=>run(()=>disk.pickNative!(openLibrary))}>
+                  <button
+                    type="button"
+                    onClick={() => run(() => disk.pickNative!(openLibrary))}
+                  >
                     <Folder /> {t("从本机 JSON 载入…", "Load from Local JSON…")}
                   </button>
                 </>
@@ -1485,12 +1600,16 @@ function PromptNotebook() {
           <Send />
           <span>{t("发给 Agent", "Send to Agent")}</span>
         </button>
+        {activeItem && <Tools tools={more} />}
       </Header>
 
       <div className={bodyClass}>
         {/* Left Rail */}
         {showLeft && (
-          <aside className="pnRail" aria-label={t("提示词库", "Prompt Library")}>
+          <aside
+            className="pnRail"
+            aria-label={t("提示词库", "Prompt Library")}
+          >
             <div className="pnRailTop">
               <div className="pnSearchWrap">
                 <Search />
@@ -1498,7 +1617,10 @@ function PromptNotebook() {
                   ref={searchRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t("搜索标题、标签或正文…", "Search title, tags, content…")}
+                  placeholder={t(
+                    "搜索标题、标签或正文…",
+                    "Search title, tags, content…",
+                  )}
                   aria-label={t("搜索提示词", "Search prompts")}
                 />
                 {searchQuery ? (
@@ -1544,12 +1666,16 @@ function PromptNotebook() {
                 onClick={() => setFilterView("all")}
               >
                 <BookMarked />
-                <span className="pnNavName">{t("全部提示词", "All Prompts")}</span>
+                <span className="pnNavName">
+                  {t("全部提示词", "All Prompts")}
+                </span>
                 <span className="pnNavCount">{lib.items.length}</span>
               </button>
               <button
                 type="button"
-                className={"pnNavRow" + (filterView === "starred" ? " active" : "")}
+                className={
+                  "pnNavRow" + (filterView === "starred" ? " active" : "")
+                }
                 onClick={() => setFilterView("starred")}
               >
                 <Star />
@@ -1560,7 +1686,9 @@ function PromptNotebook() {
               </button>
               <button
                 type="button"
-                className={"pnNavRow" + (filterView === "pinned" ? " active" : "")}
+                className={
+                  "pnNavRow" + (filterView === "pinned" ? " active" : "")
+                }
                 onClick={() => setFilterView("pinned")}
               >
                 <Pin />
@@ -1601,12 +1729,16 @@ function PromptNotebook() {
               )}
 
               {lib.folders.map((f) => {
-                const count = lib.items.filter((x) => x.folderId === f.id).length;
+                const count = lib.items.filter(
+                  (x) => x.folderId === f.id,
+                ).length;
                 return (
                   <button
                     key={f.id}
                     type="button"
-                    className={"pnNavRow" + (filterView === f.id ? " active" : "")}
+                    className={
+                      "pnNavRow" + (filterView === f.id ? " active" : "")
+                    }
                     onClick={() => setFilterView(f.id)}
                   >
                     <Folder />
@@ -1645,8 +1777,12 @@ function PromptNotebook() {
                   <button
                     key={tg}
                     type="button"
-                    className={"pnTagChip" + (tagFilter === tg ? " active" : "")}
-                    onClick={() => setTagFilter((cur) => (cur === tg ? "" : tg))}
+                    className={
+                      "pnTagChip" + (tagFilter === tg ? " active" : "")
+                    }
+                    onClick={() =>
+                      setTagFilter((cur) => (cur === tg ? "" : tg))
+                    }
                   >
                     #{tg} <span>{count}</span>
                   </button>
@@ -1657,9 +1793,7 @@ function PromptNotebook() {
             <div className="pnList">
               {filteredItems.length === 0 ? (
                 <div className="pnEmptyList">
-                  <span>
-                    {t("没有匹配的提示词", "No matching prompts")}
-                  </span>
+                  <span>{t("没有匹配的提示词", "No matching prompts")}</span>
                   {(searchQuery || tagFilter || filterView !== "all") && (
                     <button
                       type="button"
@@ -1688,7 +1822,10 @@ function PromptNotebook() {
                       tabIndex={0}
                       className={"pnCard" + (active ? " active" : "")}
                       onClick={() =>
-                        updateLibrary((cur) => ({ ...cur, activeId: item.id }), false)
+                        updateLibrary(
+                          (cur) => ({ ...cur, activeId: item.id }),
+                          false,
+                        )
                       }
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -1720,11 +1857,14 @@ function PromptNotebook() {
                         </span>
                         {vars.length > 0 && (
                           <span className="pnBadge var">
-                            {vars.length} {t("变量", vars.length === 1 ? "var" : "vars")}
+                            {vars.length}{" "}
+                            {t("变量", vars.length === 1 ? "var" : "vars")}
                           </span>
                         )}
                         <span>~{toks} tok</span>
-                        <span>· {formatRelativeTime(item.updatedAt, lang)}</span>
+                        <span>
+                          · {formatRelativeTime(item.updatedAt, lang)}
+                        </span>
                       </div>
                     </div>
                   );
@@ -1739,7 +1879,12 @@ function PromptNotebook() {
           {!activeItem ? (
             <div className="pnEmptyList" style={{ margin: "auto" }}>
               <BookMarked size={32} opacity={0.4} />
-              <div>{t("选择一条提示词或新建开始创作", "Select a prompt or create a new one")}</div>
+              <div>
+                {t(
+                  "选择一条提示词或新建开始创作",
+                  "Select a prompt or create a new one",
+                )}
+              </div>
               <button
                 type="button"
                 className="pnNewBtn"
@@ -1764,20 +1909,22 @@ function PromptNotebook() {
                   />
                   <button
                     type="button"
-                    className={"pnFlagBtn" + (activeItem.starred ? " starred" : "")}
+                    className={
+                      "pnFlagBtn" + (activeItem.starred ? " starred" : "")
+                    }
                     title={t("收藏", "Star")}
                     aria-label={t("收藏", "Star")}
                     onClick={() =>
                       updateActive((it) => ({ ...it, starred: !it.starred }))
                     }
                   >
-                    <Star
-                      fill={activeItem.starred ? "currentColor" : "none"}
-                    />
+                    <Star fill={activeItem.starred ? "currentColor" : "none"} />
                   </button>
                   <button
                     type="button"
-                    className={"pnFlagBtn" + (activeItem.pinned ? " pinned" : "")}
+                    className={
+                      "pnFlagBtn" + (activeItem.pinned ? " pinned" : "")
+                    }
                     title={t("置顶", "Pin")}
                     aria-label={t("置顶", "Pin")}
                     onClick={() =>
@@ -1810,7 +1957,10 @@ function PromptNotebook() {
                   className="pnDescInput"
                   value={activeItem.description}
                   onChange={(e) =>
-                    updateActive((it) => ({ ...it, description: e.target.value }))
+                    updateActive((it) => ({
+                      ...it,
+                      description: e.target.value,
+                    }))
                   }
                   placeholder={t(
                     "一句话说明适用场景或预期效果…",
@@ -1824,7 +1974,10 @@ function PromptNotebook() {
                     value={activeItem.folderId}
                     aria-label={t("所属分组", "Collection")}
                     onChange={(e) =>
-                      updateActive((it) => ({ ...it, folderId: e.target.value }))
+                      updateActive((it) => ({
+                        ...it,
+                        folderId: e.target.value,
+                      }))
                     }
                   >
                     {lib.folders.map((f) => (
@@ -1838,7 +1991,10 @@ function PromptNotebook() {
                     className="pnModelInput"
                     value={activeItem.modelHint}
                     onChange={(e) =>
-                      updateActive((it) => ({ ...it, modelHint: e.target.value }))
+                      updateActive((it) => ({
+                        ...it,
+                        modelHint: e.target.value,
+                      }))
                     }
                     placeholder={t("适用模型 (可选)", "Model hint (optional)")}
                     aria-label={t("适用模型", "Model hint")}
@@ -1886,7 +2042,8 @@ function PromptNotebook() {
                     role="tab"
                     aria-selected={activeItem.mode === "single"}
                     className={
-                      "pnSegBtn" + (activeItem.mode === "single" ? " active" : "")
+                      "pnSegBtn" +
+                      (activeItem.mode === "single" ? " active" : "")
                     }
                     onClick={() => switchMode("single")}
                   >
@@ -1910,7 +2067,10 @@ function PromptNotebook() {
                     type="button"
                     className="pnBtn"
                     onClick={() => insertSnippet("{{variable:default}}")}
-                    title={t("插入动态变量占位符", "Insert dynamic variable placeholder")}
+                    title={t(
+                      "插入动态变量占位符",
+                      "Insert dynamic variable placeholder",
+                    )}
                   >
                     <Code2 /> {"+ {{var}}"}
                   </button>
@@ -1918,7 +2078,10 @@ function PromptNotebook() {
                     type="button"
                     className="pnBtn"
                     onClick={() => saveSnapshot()}
-                    title={t("保存当前版本快照 (Ctrl+Alt+S)", "Save version snapshot (Ctrl+Alt+S)")}
+                    title={t(
+                      "保存当前版本快照 (Ctrl+Alt+S)",
+                      "Save version snapshot (Ctrl+Alt+S)",
+                    )}
                   >
                     <Bookmark />
                     {t("存快照", "Snapshot")}
@@ -1937,7 +2100,9 @@ function PromptNotebook() {
                   <button
                     type="button"
                     className="pnBtn accent"
-                    onClick={() => void copyText("rendered", renderedText, true)}
+                    onClick={() =>
+                      void copyText("rendered", renderedText, true)
+                    }
                   >
                     {copiedKey === "rendered" ? <Check /> : <Sparkles />}
                     {t("复制成品", "Copy Rendered")}
@@ -1948,7 +2113,16 @@ function PromptNotebook() {
               {detectedVars.length > 0 && (
                 <div className="pnVarRibbon">
                   <span>{t("检测到变量：", "Variables:")}</span>
-                  {detectedVars.some(v=>v.conflict&&!activeItem.varValues[v.name])&&<span role="alert">{t("默认值冲突，请填写变量","Conflicting defaults. Enter a value")}</span>}
+                  {detectedVars.some(
+                    (v) => v.conflict && !activeItem.varValues[v.name],
+                  ) && (
+                    <span role="alert">
+                      {t(
+                        "默认值冲突，请填写变量",
+                        "Conflicting defaults. Enter a value",
+                      )}
+                    </span>
+                  )}
                   {detectedVars.map((v) => (
                     <button
                       key={v.name}
@@ -2010,7 +2184,10 @@ function PromptNotebook() {
                                 ...it,
                                 blocks: it.blocks.map((b) =>
                                   b.id === block.id
-                                    ? { ...b, role: e.target.value as PromptRole }
+                                    ? {
+                                        ...b,
+                                        role: e.target.value as PromptRole,
+                                      }
                                     : b,
                                 ),
                               }))
@@ -2023,7 +2200,10 @@ function PromptNotebook() {
                           <input
                             className="pnBlockLabel"
                             value={block.label}
-                            placeholder={t("块备注（可选）", "Block note (optional)")}
+                            placeholder={t(
+                              "块备注（可选）",
+                              "Block note (optional)",
+                            )}
                             onChange={(e) =>
                               updateActive((it) => ({
                                 ...it,
@@ -2064,7 +2244,10 @@ function PromptNotebook() {
                             onClick={() =>
                               updateActive((it) => {
                                 const arr = [...it.blocks];
-                                [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+                                [arr[idx - 1], arr[idx]] = [
+                                  arr[idx],
+                                  arr[idx - 1],
+                                ];
                                 return { ...it, blocks: arr };
                               })
                             }
@@ -2079,7 +2262,10 @@ function PromptNotebook() {
                             onClick={() =>
                               updateActive((it) => {
                                 const arr = [...it.blocks];
-                                [arr[idx], arr[idx + 1]] = [arr[idx + 1], arr[idx]];
+                                [arr[idx], arr[idx + 1]] = [
+                                  arr[idx + 1],
+                                  arr[idx],
+                                ];
                                 return { ...it, blocks: arr };
                               })
                             }
@@ -2093,7 +2279,9 @@ function PromptNotebook() {
                             onClick={() =>
                               updateActive((it) => ({
                                 ...it,
-                                blocks: it.blocks.filter((b) => b.id !== block.id),
+                                blocks: it.blocks.filter(
+                                  (b) => b.id !== block.id,
+                                ),
                               }))
                             }
                           >
@@ -2170,7 +2358,10 @@ function PromptNotebook() {
                 </div>
                 <div className="pnFooterGroup">
                   <span>
-                    {t(`已使用 ${activeItem.uses} 次`, `Used ${activeItem.uses}×`)}
+                    {t(
+                      `已使用 ${activeItem.uses} 次`,
+                      `Used ${activeItem.uses}×`,
+                    )}
                   </span>
                   {syncPath && (
                     <span title={syncPath}>
@@ -2234,7 +2425,8 @@ function PromptNotebook() {
                   <div className="pnPanelSection">
                     <div className="pnPanelHeader">
                       <h3>
-                        {t("变量填充", "Variable Inputs")} ({detectedVars.length})
+                        {t("变量填充", "Variable Inputs")} (
+                        {detectedVars.length})
                       </h3>
                       {detectedVars.length > 0 && (
                         <div className="line" style={{ gap: 4 }}>
@@ -2331,7 +2523,11 @@ function PromptNotebook() {
                               <button
                                 type="button"
                                 className="pnMiniIconBtn"
-                                style={{ width: "auto", padding: "0 4px", fontSize: 10.5 }}
+                                style={{
+                                  width: "auto",
+                                  padding: "0 4px",
+                                  fontSize: 10.5,
+                                }}
                                 onClick={() =>
                                   setMultilineVars((m) => ({
                                     ...m,
@@ -2403,32 +2599,36 @@ function PromptNotebook() {
                   <div className="pnPanelSection">
                     <div className="pnPanelHeader">
                       <h3>
-                        {t("实时渲染结果", "Rendered Output")} (~{renderedTokens} tok)
+                        {t("实时渲染结果", "Rendered Output")} (~
+                        {renderedTokens} tok)
                       </h3>
                     </div>
 
                     <div className="pnPreviewBox" data-testid="prompt-preview">
-                      {activeItem.mode === "single" ? (
-                        renderedText || t("（空）", "(Empty)")
-                      ) : (
-                        activeItem.blocks
-                          .filter((b) => b.enabled)
-                          .map((b) => (
-                            <div key={b.id} className="pnPreviewBlock">
-                              <div className="pnPreviewRoleTag">{b.role}</div>
-                              <div>
-                                {renderTemplate(b.content,valuesFor(activeItem))}
+                      {activeItem.mode === "single"
+                        ? renderedText || t("（空）", "(Empty)")
+                        : activeItem.blocks
+                            .filter((b) => b.enabled)
+                            .map((b) => (
+                              <div key={b.id} className="pnPreviewBlock">
+                                <div className="pnPreviewRoleTag">{b.role}</div>
+                                <div>
+                                  {renderTemplate(
+                                    b.content,
+                                    valuesFor(activeItem),
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))
-                      )}
+                            ))}
                     </div>
 
                     <div className="pnPreviewActions">
                       <button
                         type="button"
                         className="pnBtn accent"
-                        onClick={() => void copyText("preview", renderedText, true)}
+                        onClick={() =>
+                          void copyText("preview", renderedText, true)
+                        }
                       >
                         {copiedKey === "preview" ? <Check /> : <Copy />}
                         {t("复制成品", "Copy Rendered")}
@@ -2490,7 +2690,8 @@ function PromptNotebook() {
                   <div className="pnPanelSection">
                     <div className="pnPanelHeader">
                       <h3>
-                        {t("历史版本", "Snapshots")} ({activeItem.versions.length})
+                        {t("历史版本", "Snapshots")} (
+                        {activeItem.versions.length})
                       </h3>
                     </div>
                     {activeItem.versions.length === 0 ? (
@@ -2517,7 +2718,10 @@ function PromptNotebook() {
                             </span>
                           </div>
                           <div className="pnVersionNote">{v.note}</div>
-                          <div className="line" style={{ gap: 6, marginTop: 2 }}>
+                          <div
+                            className="line"
+                            style={{ gap: 6, marginTop: 2 }}
+                          >
                             <button
                               type="button"
                               className="pnBtn"
@@ -2551,14 +2755,48 @@ function PromptNotebook() {
                     )}
                   </div>
 
-                  {activeDiff&&<details><summary>{t("使用同一组预设比较渲染结果","Compare rendered versions with identical inputs")}</summary>
-                  {[{name:t("当前输入","Current inputs"),values:activeItem.varValues},...activeItem.presets].map((preset,i)=><div key={i}><b>{preset.name}</b><pre style={{whiteSpace:"pre-wrap"}}>{renderItemText({...activeItem,...activeDiff.version,varValues:preset.values})}</pre><hr/><pre style={{whiteSpace:"pre-wrap"}}>{renderItemText({...activeItem,varValues:preset.values})}</pre></div>)}</details>}
+                  {activeDiff && (
+                    <details>
+                      <summary>
+                        {t(
+                          "使用同一组预设比较渲染结果",
+                          "Compare rendered versions with identical inputs",
+                        )}
+                      </summary>
+                      {[
+                        {
+                          name: t("当前输入", "Current inputs"),
+                          values: activeItem.varValues,
+                        },
+                        ...activeItem.presets,
+                      ].map((preset, i) => (
+                        <div key={i}>
+                          <b>{preset.name}</b>
+                          <pre style={{ whiteSpace: "pre-wrap" }}>
+                            {renderItemText({
+                              ...activeItem,
+                              ...activeDiff.version,
+                              varValues: preset.values,
+                            })}
+                          </pre>
+                          <hr />
+                          <pre style={{ whiteSpace: "pre-wrap" }}>
+                            {renderItemText({
+                              ...activeItem,
+                              varValues: preset.values,
+                            })}
+                          </pre>
+                        </div>
+                      ))}
+                    </details>
+                  )}
                   {activeDiff && (
                     <div className="pnPanelSection">
                       <div className="pnDiffBox">
                         <div className="pnDiffHead">
                           <span>
-                            v{activeDiff.version.version} → {t("当前草稿", "Current")}
+                            v{activeDiff.version.version} →{" "}
+                            {t("当前草稿", "Current")}
                           </span>
                           <span>
                             <span style={{ color: "var(--p-add-fg)" }}>
@@ -2576,7 +2814,10 @@ function PromptNotebook() {
                               className="pnDiffLine"
                               style={{ color: "var(--p-muted)" }}
                             >
-                              {t("与当前内容完全一致", "Identical to current draft")}
+                              {t(
+                                "与当前内容完全一致",
+                                "Identical to current draft",
+                              )}
                             </div>
                           ) : (
                             activeDiff.diff.patch.split("\n").map((line, i) => {
@@ -2605,7 +2846,9 @@ function PromptNotebook() {
                 <>
                   <div className="pnPanelSection">
                     <div className="pnPanelHeader">
-                      <h3>{t("一键插入提示词技巧", "Prompt Engineering Snippets")}</h3>
+                      <h3>
+                        {t("一键插入提示词技巧", "Prompt Engineering Snippets")}
+                      </h3>
                     </div>
                     {PROMPT_PATTERNS.map((pat) => (
                       <div key={pat.id} className="pnPatternCard">

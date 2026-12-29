@@ -14,11 +14,10 @@
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",
     "test:unit": "node --experimental-strip-types --test tests/build-cache.test.mjs tests/workspace.test.mjs tests/agent-policy.test.mjs",
-    "test": "node --run test:unit && node tests/portal.mjs && node tests/quest.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs && node --run test:studio",
+    "test": "node --run test:unit && node tests/portal.mjs && node tests/agent-ux.mjs && node tests/code-agent.mjs && node tests/ppt-save.mjs && node tests/studio.mjs && node --run test:studio",
     "studio:mcp": "node tools/studio-mcp.mjs",
-    "test:studio": "node tests/studio-bridge.mjs && node tests/studio-agent.mjs && node tests/studio-files.mjs && node tests/studio-mcp.mjs",
+    "test:studio": "node tests/studio-bridge.mjs && node tests/studio-agent.mjs && node tests/studio-files.mjs && node tests/studio-mcp.mjs && node tests/features.mjs",
     "test:portal": "node tests/portal.mjs",
-    "test:quest": "node tests/quest.mjs",
     "test:agent": "node tests/agent-ux.mjs && node tests/code-agent.mjs"
   },
   "devDependencies": {
@@ -30,7 +29,10 @@
     "react": "19.1.10",
     "react-dom": "19.1.10",
     "typescript": "5.9.2",
-    "vite": "6.4.1"
+    "vite": "6.4.1",
+    "@types/opentype.js": "1.3.8",
+    "@types/papaparse": "5.3.16",
+    "@types/katex": "0.16.7"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -68,6 +70,11 @@
     "mp4-muxer": "5.2.2",
     "paper": "0.12.18",
     "pptxgenjs": "4.0.1",
-    "svgpath": "2.6.0"
+    "svgpath": "2.6.0",
+    "opentype.js": "1.3.4",
+    "html2canvas": "1.4.1",
+    "katex": "0.16.25",
+    "diff": "8.0.3",
+    "papaparse": "5.5.3"
   }
 }

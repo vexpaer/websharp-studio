@@ -1,3 +1,4 @@
+import { audit, outcome } from "./privacyControl";
 import { useEffect } from "react";
 import { writeOriginal, type NativeTarget } from "./nativeSave";
 import type { Session } from "@websharp/sdk";
@@ -127,6 +128,7 @@ export function useDisk<T>(
                 "File download requested; check your browser downloads",
               ),
             );
+            audit("save", "download_requested", !!signal);
             return { status: "download_requested" };
           }
           handle = await picker.showSaveFilePicker({
@@ -176,8 +178,10 @@ export function useDisk<T>(
       mark(deck);
       sent(null);
       setState("idle");
+      audit("save", "saved", !!signal);
       return { status: "saved" };
     } catch (e) {
+      audit("save", outcome(e), !!signal);
       if (e instanceof DOMException && e.name === "AbortError")
         setState("idle");
       else {

@@ -1,6 +1,6 @@
 import { pickPath, workspaceRef } from "./workspace";
 import type { Session, Job } from "@websharp/sdk";
-import { type Film, Player, timeline } from "./film";
+import { type Film, type Layer, Player, timeline } from "./film";
 import { uid } from "./common";
 import { L } from "./i18n";
 
@@ -10,7 +10,8 @@ async function output(job: Job) {
   for await (const e of job.output()) text += new TextDecoder().decode(e.bytes);
   if (result.exitCode !== 0)
     throw Error(
-      text.slice(-400) || L("本地编码器异常退出", "Local encoder exited abnormally"),
+      text.slice(-400) ||
+        L("本地编码器异常退出", "Local encoder exited abnormally"),
     );
   return text;
 }
@@ -29,7 +30,7 @@ export async function render(
   signal: AbortSignal,
   onProgress: (t: number) => void,
 ) {
-  const path = await pickPath(rt,{
+  const path = await pickPath(rt, {
     kind: "directory",
     access: "create",
   });
@@ -63,6 +64,8 @@ export async function render(
   signal.addEventListener("abort", cancel);
   await rt.fs.mkdir(workspaceRef(rt!, dir));
   try {
+    if (film.assets.some((a) => a.missing))
+      throw Error("请先重连离线素材 / Relink missing media first");
     await player.sync(film);
     const args = [
       "-hide_banner",
@@ -87,7 +90,14 @@ export async function render(
         !a.file ||
         a.type === "image" ||
         !(
-          film.music === a.id ||film.voice?.asset===a.id||
+          film.layers?.some(
+            (l) =>
+              l.asset === a.id &&
+              !l.muted &&
+              (l.volume > 0 || l.keys.some((k) => k.volume)),
+          ) ||
+          film.music === a.id ||
+          film.voice?.asset === a.id ||
           film.clips.some((c) => c.asset === a.id && c.volume > 0)
         )
       )
@@ -97,7 +107,10 @@ export async function render(
       await a.file
         .stream()
         .pipeTo(
-          await rt.fs.write(workspaceRef(rt!, source), { mode: "create", signal }),
+          await rt.fs.write(workspaceRef(rt!, source), {
+            mode: "create",
+            signal,
+          }),
         );
       tmp.push(source);
       if (a.type === "video") {
@@ -129,9 +142,10 @@ export async function render(
       rate: number,
       volume: number,
       fade = 0,
+      layer?: Layer,
     ) {
       const file = audioFiles.get(id);
-      if (!file || at >= duration || !volume) return;
+      if (!file || at >= duration || (!volume && !layer)) return;
       if (
         ![at, start, end, rate, volume, fade].every(Number.isFinite) ||
         rate < 0.25 ||
@@ -150,6 +164,55 @@ export async function render(
             ":d=" +
             ramp
           : "";
+      const v = film.voice,
+        duck = Number(film.duck);
+      const startVoice = Number(v?.start) - at,
+        stopVoice =
+          startVoice +
+          Number(film.assets.find((x) => x.id === v?.asset)?.duration) -
+          Number(v?.offset || 0);
+      const envelope =
+        id === film.music &&
+        v &&
+        [duck, startVoice, stopVoice].every(Number.isFinite)
+          ? ",volume='1-" +
+            (1 - duck) +
+            "*max(0,min(1,min((t-(" +
+            startVoice +
+            "))/0.18,(" +
+            stopVoice +
+            "-t)/0.3)))':eval=frame"
+          : "";
+      let level = String(volume);
+      if (layer?.keys.length) {
+        const keys = layer.keys;
+        if (
+          keys.length > 128 ||
+          keys.some(
+            (k) =>
+              !Number.isFinite(k.time) || !Number.isFinite(k.volume ?? volume),
+          )
+        )
+          throw Error("Invalid audio keyframes");
+        level = String(keys[0].volume ?? volume);
+        for (let i = 1; i < keys.length; i++) {
+          const a = keys[i - 1],
+            b = keys[i],
+            x =
+              "max(0,min(1,(t-(" +
+              (a.time - at) +
+              "))/" +
+              (b.time - a.time) +
+              "))";
+          if (b.time <= a.time) throw Error("Unsorted keyframes");
+          level +=
+            "+(" +
+            ((b.volume ?? volume) - (a.volume ?? volume)) +
+            ")*" +
+            (b.smooth ? "(" + x + "*" + x + "*(3-2*" + x + "))" : x);
+        }
+        level = "'" + level + "':eval=frame";
+      }
       filters.push(
         "[" +
           (labels.length + 1) +
@@ -160,7 +223,8 @@ export async function render(
           ",asetpts=PTS-STARTPTS," +
           speed(rate) +
           ",volume=" +
-          volume +
+          level +
+          envelope +
           fades +
           ",adelay=" +
           Math.round(at * 1000) +
@@ -172,9 +236,36 @@ export async function render(
     }
     for (const { c, start } of spans)
       audio(c.asset, start, c.start, c.end, c.speed, c.volume, c.fade);
-    if(film.voice)audio(film.voice.asset,film.voice.start,0,duration,1,film.voice.volume);
+    for (const l of film.layers ?? [])
+      if (!l.muted)
+        audio(
+          l.asset,
+          l.start,
+          l.offset ?? 0,
+          l.end - l.start + (l.offset ?? 0),
+          1,
+          l.volume,
+          0,
+          l,
+        );
+    if (film.voice)
+      audio(
+        film.voice.asset,
+        film.voice.start,
+        film.voice.offset || 0,
+        duration + (film.voice.offset || 0),
+        1,
+        film.voice.volume,
+      );
     if (film.music)
-      audio(film.music, film.musicStart, 0, duration, 1, film.volume);
+      audio(
+        film.music,
+        film.musicStart,
+        film.musicOffset || 0,
+        duration + (film.musicOffset || 0),
+        1,
+        film.volume,
+      );
     args.push("-map", "0:v:0");
     if (labels.length) {
       filters.push(
@@ -223,25 +314,8 @@ export async function render(
       signal.throwIfAborted();
       const t = n / 30;
       player.draw(film, t, false);
-      const span = spans.find((x) => x.start <= t && t < x.end);
-      const el = span && player.media.get(span.c.asset)?.el;
-      if (el instanceof HTMLVideoElement && el.seeking) {
-        await new Promise<void>((ok, no) => {
-          const timer = setTimeout(
-            () => no(Error(L("视频定位超时", "Video seek timed out"))),
-            8000,
-          );
-          el.addEventListener(
-            "seeked",
-            () => {
-              clearTimeout(timer);
-              ok();
-            },
-            { once: true },
-          );
-        });
-        player.draw(film, t, false);
-      }
+      await player.settle();
+      player.draw(film, t, false);
       const jpeg = await new Promise<Blob>((ok, no) =>
         canvas.toBlob(
           (b) =>
@@ -259,7 +333,10 @@ export async function render(
     await job.closeStdin();
     await output(job);
     signal.throwIfAborted();
-    await rt.fs.move(workspaceRef(rt!, dir + sep + "render.mp4"), workspaceRef(rt,out));
+    await rt.fs.move(
+      workspaceRef(rt!, dir + sep + "render.mp4"),
+      workspaceRef(rt, out),
+    );
     tmp.pop();
     return out;
   } catch (e) {
@@ -269,7 +346,8 @@ export async function render(
     signal.removeEventListener("abort", cancel);
     player.pause();
     for (const m of player.media.values()) URL.revokeObjectURL(m.url);
-    for (const file of tmp) await rt.fs.remove(workspaceRef(rt!, file)).catch(() => {});
+    for (const file of tmp)
+      await rt.fs.remove(workspaceRef(rt!, file)).catch(() => {});
     await rt.fs.remove(workspaceRef(rt!, dir)).catch(() => {});
   }
 }

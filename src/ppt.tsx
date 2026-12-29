@@ -1,3 +1,6 @@
+import { Tools, tool } from "./actions";
+import { asUrl, pick } from "./actions";
+import { preview } from "./pptParts";
 import { action, useStudio, num } from "./studioBridge";
 import { openAction } from "./disk";
 import { arrange, editSlide } from "./slideOps";
@@ -288,6 +291,18 @@ function Slides() {
     select("");
   }
   function insert(s: Slide) {
+    if (d.theme && !s.cloneOf)
+      s = {
+        ...s,
+        items: s.items.map((v) =>
+          v.kind === "text" ? { ...v, color: d.theme!.color } : v,
+        ),
+      };
+    if (d.repeated && !s.cloneOf)
+      s = {
+        ...s,
+        items: [...s.items, ...d.repeated.map((it) => ({ ...it, id: uid() }))],
+      };
     const slides = [...d.slides];
     slides.splice(index + 1, 0, s);
     h.change({ ...d, slides });
@@ -312,6 +327,7 @@ function Slides() {
     }
   }
   function stop() {
+    speaker.current?.close();
     play(false);
     if (document.fullscreenElement) void document.exitFullscreen();
   }
@@ -436,7 +452,357 @@ function Slides() {
   function slideIndex(n: unknown) {
     return n === undefined ? index : Math.trunc(num(n, 1, d.slides.length)) - 1;
   }
+  function clonePage() {
+    insert({
+      ...page,
+      id: uid(),
+      cloneOf: page.cloneOf ?? page.id,
+      items: page.items.map((v) => ({ ...v, id: uid() })),
+    });
+  }
+  const speaker = useRef<Window | null>(null),
+    seconds = useRef<Record<string, number>>({}),
+    pausedClock = useRef(false),
+    budget = useRef(60);
+  useEffect(() => {
+    if (!present || !speaker.current) return;
+    const win = speaker.current;
+    function display() {
+      if (win.closed) return;
+      const remaining = budget.current - (seconds.current[page.id] || 0);
+      win.document.querySelector("pre")!.style.color =
+        remaining < 0 ? "#ff9d84" : "#eef";
+      win.document.querySelector("pre")!.textContent =
+        remaining +
+        " s " +
+        t("剩余", "left") +
+        " · " +
+        (index + 1) +
+        " / " +
+        d.slides.length +
+        "   ·   " +
+        (seconds.current[page.id] || 0) +
+        " s\n\n" +
+        page.notes +
+        "\n\n→ " +
+        (d.slides[index + 1]?.items
+          .filter((i) => i.kind === "text")
+          .map((v) => v.value)
+          .join(" · ") || "—");
+    }
+    const [prev, pause, next] = win.document.querySelectorAll("button");
+    const jump = win.document.querySelector("input")!;
+    jump.value = String(index + 1);
+    jump.max = String(d.slides.length);
+    jump.onchange = () => go(Math.round(+jump.value) - 1);
+    prev.onclick = () => go(index - 1);
+    next.onclick = () => go(index + 1);
+    pause.onclick = () => {
+      pausedClock.current = !pausedClock.current;
+      pause.textContent = pausedClock.current ? "▶" : "Ⅱ";
+    };
+    display();
+    const timer = setInterval(() => {
+      if (win.closed) return clearInterval(timer);
+      if (!pausedClock.current)
+        seconds.current[page.id] = (seconds.current[page.id] || 0) + 1;
+      display();
+      localStorage.setItem(
+        "studio.timing." + d.slides[0].id,
+        JSON.stringify(seconds.current),
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [page, present, index]);
+  const more = {
+    copySlide: tool(
+      t("复制模板页", "Duplicate slide"),
+      t("保留原版式，在本页后插入副本。", "Keep the source layout and notes."),
+      {},
+      clonePage,
+    ),
+    dropSlide: tool(
+      t("移除本页", "Remove slide"),
+      t("至少保留一页，可撤销。", "Keep at least one slide."),
+      {},
+      () => {
+        if (d.slides.length < 2) throw Error("Last slide");
+        h.change({ ...d, slides: d.slides.filter((x) => x !== page) });
+        go(index - 1);
+      },
+    ),
+    replaceImage: tool(
+      t("原位换图", "Replace image"),
+      t(
+        "先选择图片，或指定对象 ID。留空从本机选取。",
+        "Select a picture or supply its ID. Leave data blank for a picker.",
+      ),
+      { id: ["ID", selected], data: ["PNG/JPEG data URL", ""] },
+      async (a) => {
+        const pic = page.items.find(
+          (v) => v.id === a.id && v.kind === "image" && !v.plot,
+        );
+        if (!pic) throw Error("请选择图片 / Select an image");
+        const value =
+          a.data ||
+          (await asUrl((await pick("image/png,image/jpeg,image/webp"))[0]));
+        if (!/^data:image\/(png|jpeg|webp);base64,/i.test(value))
+          throw Error("Unsupported image");
+        const image = new Image();
+        image.src = value;
+        await image.decode();
+        patch(pic.id, { value });
+      },
+      "disk",
+    ),
+    chart: tool(
+      t("数据图表", "Data chart"),
+      t(
+        "第一行写系列名，第一列写类别。选中已有图表即可更新，可在 PowerPoint 编辑数据。",
+        "Paste CSV, with categories in column one. Select an existing chart to update.",
+      ),
+      {
+        kind: [
+          "类型 / Chart",
+          item?.plot?.kind ?? "bar",
+          ["bar", "line", "scatter"],
+        ],
+        csv: [
+          "CSV",
+          item?.plot?.csv ?? "类别,A,B\nQ1,24,35\nQ2,33,41",
+          "multi",
+        ],
+      },
+      (a) => {
+        const value = preview(a);
+        if (item?.plot) patch(item.id, { value, plot: a });
+        else
+          add({
+            ...shape("image", 175, 110, 930, 495, "#222222", value),
+            plot: a,
+          });
+      },
+    ),
+    theme: tool(
+      t("主题字体和强调色", "Theme"),
+      t(
+        "更新主题和使用指定颜色的正文。输入逗号分隔的例外页码。",
+        "Change theme fonts and accent. Exclude page numbers from direct recoloring.",
+      ),
+      {
+        font: ["字体 / Font", d.theme?.font ?? "Microsoft YaHei"],
+        color: ["强调色 / Accent", "#345bc0"],
+        from: ["原文字色 / From", item?.color ?? "#132d40"],
+        skip: ["例外 / Exclude", ""],
+      },
+      (a) => {
+        if (!/^#[0-9a-f]{6}$/i.test(a.color)) throw Error("Invalid color");
+        h.change({
+          ...d,
+          theme: { font: a.font, color: a.color },
+          slides: d.slides.map((s, i) =>
+            a.skip
+              .split(",")
+              .map(Number)
+              .includes(i + 1)
+              ? s
+              : {
+                  ...s,
+                  items: s.items.map((it) =>
+                    it.kind === "text" && it.color === a.from
+                      ? { ...it, color: a.color }
+                      : it,
+                  ),
+                },
+          ),
+        });
+      },
+    ),
+    repeatObjects: tool(
+      t("统一页脚和标志", "Logo & footer"),
+      t(
+        "选择一张图作为标志，在保留原位的同时同步到其他页面。例外页用逗号分隔。",
+        "Select a logo, set a footer, and exclude pages by number. New blank slides inherit these objects.",
+      ),
+      {
+        logo: ["使用选中图片 / Use selection", false],
+        footer: ["页脚 / Footer", ""],
+        skip: ["排除 / Skip", ""],
+      },
+      (a) => {
+        if (a.logo && (!item || item.kind !== "image" || item.plot))
+          throw Error("Select an image");
+        const repeated: Item[] = [];
+        if (a.logo)
+          repeated.push({
+            ...item!,
+            id: uid(),
+            sourceIndex: undefined,
+            repeated: "logo",
+          });
+        if (a.footer)
+          repeated.push({
+            ...shape("text", 60, 660, 1160, 40, "#506782", a.footer),
+            size: 20,
+            repeated: "footer",
+          });
+        const skip = a.skip.split(",").map(Number);
+        h.change({
+          ...d,
+          repeated,
+          slides: d.slides.map((s, i) => {
+            if (skip.includes(i + 1)) return s;
+            const objects = s.items
+              .filter((v) => !v.repeated || (a.logo && v === item))
+              .map((v) =>
+                a.logo && v === item ? { ...v, repeated: "logo" as const } : v,
+              );
+            return {
+              ...s,
+              items: [
+                ...objects,
+                ...repeated
+                  .filter((v) => !(v.repeated === "logo" && s === page))
+                  .map((v) => ({ ...v, id: uid() })),
+              ],
+            };
+          }),
+        });
+      },
+    ),
+    layoutCheck: tool(
+      t("版面检查", "Check layout"),
+      t(
+        "按画布尺寸、文本测量和上层图片的遮挡比例列出需复核的页面。",
+        "Flag off-slide objects, likely text overflow and pictures covering text.",
+      ),
+      {},
+      () => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        return d.slides.flatMap((s, i) =>
+          s.items.flatMap((v, j) => {
+            const issues: string[] = [];
+            if (v.x < 0 || v.y < 0 || v.x + v.w > 1281 || v.y + v.h > 721)
+              issues.push("bounds");
+            if (v.kind === "text") {
+              ctx.font =
+                (v.bold ? "bold " : "") +
+                v.size +
+                "px " +
+                (d.theme?.font ?? "sans-serif");
+              const lines = v.value
+                .split("\n")
+                .reduce(
+                  (n, x) =>
+                    n +
+                    Math.max(
+                      1,
+                      Math.ceil(ctx.measureText(x).width / Math.max(1, v.w)),
+                    ),
+                  0,
+                );
+              if (lines * v.size * 1.1 > v.h + 2) issues.push("overflow");
+              for (const b of s.items.slice(j + 1))
+                if (
+                  b.kind === "image" &&
+                  Math.max(
+                    0,
+                    Math.min(v.x + v.w, b.x + b.w) - Math.max(v.x, b.x),
+                  ) *
+                    Math.max(
+                      0,
+                      Math.min(v.y + v.h, b.y + b.h) - Math.max(v.y, b.y),
+                    ) >
+                    v.w * v.h * 0.15
+                )
+                  issues.push("covered by " + b.id);
+            }
+            return issues.length
+              ? [{ page: i + 1, id: v.id, x: v.x, y: v.y, issues }]
+              : [];
+          }),
+        );
+      },
+      "view",
+    ),
+    presenter: tool(
+      t("演讲者视图", "Presenter view"),
+      t(
+        "开启备注窗口并放映。使用方向键翻页，Esc 结束。",
+        "Open a notes window with rehearsal timer.",
+      ),
+      { limit: ["每页秒数 / Seconds per slide", 60] },
+      (a) => {
+        budget.current = Math.max(1, a.limit);
+        const win = window.open("", "_blank", "width=650,height=520");
+        if (!win) throw Error("Popup blocked");
+        win.document.body.innerHTML =
+          '<style>body{color:#eef;background:#182132;padding:24px}pre{white-space:pre-wrap;font:22px/1.6 system-ui}button{padding:12px 24px}</style><button>←</button> <button>Ⅱ</button> <button>→</button> <input aria-label="Page" type="number" min="1" style="width:5em;padding:12px"><pre></pre>';
+        speaker.current = win;
+        seconds.current = {};
+        pausedClock.current = false;
+        play(true);
+      },
+      "disk",
+    ),
+    rehearsal: tool(
+      t("排练记录", "Rehearsal report"),
+      t("按当前顺序列出每页秒数。", "Review seconds spent on each slide."),
+      {},
+      () => {
+        const times = JSON.parse(
+          localStorage.getItem("studio.timing." + d.slides[0].id) || "{}",
+        );
+        return d.slides.map((s, i) => ({
+          page: i + 1,
+          seconds: times[s.id] || 0,
+          over: (times[s.id] || 0) > budget.current,
+        }));
+      },
+      "view",
+    ),
+  };
   useStudio("ppt", {
+    checkpoint: () => d,
+    restore: (state) => h.change(state as typeof d),
+    locate: (path) => {
+      const m = /^slides\[(\d+)\](?:\.items\[(\d+)\])?/.exec(path);
+      if (m) {
+        go(Number(m[1]) - 1);
+        const it = d.slides[Number(m[1]) - 1]?.items[Number(m[2]) - 1];
+        if (it) select(it.id);
+      }
+    },
+    restoreParts: (before, after) => {
+      const a = before as typeof d,
+        b = after as typeof d;
+      if (
+        a.slides.length !== b.slides.length ||
+        d.slides.length !== b.slides.length ||
+        a.slides.some(
+          (s, i) => s.id !== b.slides[i].id || s.id !== d.slides[i].id,
+        ) ||
+        d.theme !== b.theme ||
+        d.repeated !== b.repeated
+      )
+        throw Error("Conflict: structure or theme changed");
+      const conflicts: number[] = [],
+        restored: number[] = [];
+      const slides = d.slides.map((s, i) => {
+        if (a.slides[i] === b.slides[i]) return s;
+        if (s !== b.slides[i]) {
+          conflicts.push(i + 1);
+          return s;
+        }
+        restored.push(i + 1);
+        return a.slides[i];
+      });
+      if (!restored.length) throw Error("Conflict: edited slides");
+      h.change({ ...d, theme: a.theme, repeated: a.repeated, slides });
+      return { restored, conflicts };
+    },
+    preview: () => document.querySelector(".board .slideSurface"),
+
     key: h.instance,
     version: d,
     ready: h.ready,
@@ -463,6 +829,7 @@ function Slides() {
       };
     },
     commands: {
+      ...more,
       openFile: openAction(disk, openDeck),
       preview: action(
         "page: one-based page number",
@@ -513,7 +880,7 @@ function Slides() {
       </div>
     );
   return (
-    <div className="shell">
+    <div className="shell" style={{ fontFamily: d.theme?.font }}>
       <Header
         title={d.title}
         rename={(title) => h.change({ ...d, title }, false)}
@@ -586,22 +953,14 @@ function Slides() {
           {t("放映", "Present")}
         </button>
         <Export items={{ [pptName(d.title)]: () => exportDeck(d) }} />
+        <Tools tools={more} />
       </Header>
       <div className="toolbar">
         <button onClick={() => insert(slide(page.bg))}>
           <Plus />
           {t("新幻灯片", "New Slide")}
         </button>
-        <Icon
-          label={t("复制幻灯片", "Duplicate Slide")}
-          onClick={() =>
-            insert({
-              ...page,
-              id: uid(),
-              items: page.items.map((it) => ({ ...it, id: uid() })),
-            })
-          }
-        >
+        <Icon label={t("复制幻灯片", "Duplicate Slide")} onClick={clonePage}>
           <Copy />
         </Icon>
         <Icon

@@ -1,3 +1,4 @@
+import { patchText } from "./wordFeatures";
 import JSZip from "jszip";
 import { L } from "./i18n";
 import {
@@ -230,68 +231,12 @@ export async function wordSave(
   source?: { bytes: ArrayBuffer; html: string },
 ) {
   if (!source) return writeDoc(html, title);
+  if (html === source.html) return new Blob([source.bytes]);
   const parse = (s: string) => new DOMParser().parseFromString(s, "text/html");
   const before = parse(source.html),
     after = parse(html);
-  const collect = (doc: globalThis.Document) => {
-    const it = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    const values: string[] = [];
-    while (it.nextNode()) {
-      values.push(it.currentNode.textContent || "");
-      it.currentNode.textContent = "#";
-    }
-    return values;
-  };
-  const a = collect(before),
-    b = collect(after);
-  if (a.length === b.length && before.body.innerHTML === after.body.innerHTML) {
-    const zip = await JSZip.loadAsync(source.bytes);
-    const xml = new DOMParser().parseFromString(
-      await zip.file("word/document.xml")!.async("string"),
-      "application/xml",
-    );
-    const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    const nodes = Array.from(xml.getElementsByTagNameNS(ns, "t"));
-    const full = nodes.map((n) => n.textContent).join("");
-    let offset = 0,
-      ok = true;
-    const changes: { node: Element; value: string }[] = [];
-    for (const [i, value] of a.entries()) {
-      const pos = full.indexOf(value, offset);
-      if (pos < 0) {
-        ok = false;
-        break;
-      }
-      offset = pos + value.length;
-      if (value === b[i]) continue;
-      let at = 0;
-      const node = nodes.find((n) => {
-        const hit = at === pos && n.textContent === value;
-        at += n.textContent?.length || 0;
-        return hit;
-      });
-      if (
-        !node ||
-        (full !== a.join("") && full.indexOf(value) !== full.lastIndexOf(value))
-      ) {
-        ok = false;
-        break;
-      }
-      changes.push({ node, value: b[i] });
-    }
-    if (ok) {
-      for (const { node, value } of changes) {
-        node.textContent = value;
-        node.setAttributeNS(
-          "http://www.w3.org/XML/1998/namespace",
-          "xml:space",
-          "preserve",
-        );
-      }
-      zip.file("word/document.xml", new XMLSerializer().serializeToString(xml));
-      return zip.generateAsync({ type: "blob" });
-    }
-  }
+  const changed = await patchText(source.bytes, before, after);
+  if (changed) return changed;
   if (
     !confirm(
       L(

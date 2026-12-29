@@ -1,3 +1,14 @@
+import { Tools, tool } from "./actions";
+import { audit, outcome } from "./privacyControl";
+import {
+  execute,
+  languageTools,
+  projectPage,
+  partialText,
+  gitPatch,
+} from "./codeProject";
+import { createPatch } from "diff";
+import { relativeTo } from "./workspace";
 import { flushSync } from "react-dom";
 import { action, useStudio, num, str } from "./studioBridge";
 import { undo } from "@codemirror/commands";
@@ -592,14 +603,18 @@ function Code() {
   const [sessionKey] = useState(() => {
     const params = new URLSearchParams(location.hash.slice(1));
     const base = "studio.code.tabs.v1";
-    return params.has("studioFrame") ? base + "." + params.get("studioLaunch") : base;
+    return params.has("studioFrame")
+      ? base + "." + params.get("studioLaunch")
+      : base;
   });
   const [freshLaunch] = useState(() =>
     new URLSearchParams(location.hash.slice(1)).has("studioLaunch"),
   );
   useEffect(() => {
     try {
-      const saved = freshLaunch ? [] : JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
+      const saved = freshLaunch
+        ? []
+        : JSON.parse(sessionStorage.getItem(sessionKey) ?? "[]");
       if (
         Array.isArray(saved) &&
         saved.length &&
@@ -620,13 +635,11 @@ function Code() {
         sessionStorage.setItem(
           sessionKey,
           JSON.stringify(
-            docs.current
-              .filter(dirty)
-              .map((d) => ({
-                name: d.name,
-                text: d.state.doc.toString(),
-                pos: d.state.selection.main.head,
-              })),
+            docs.current.filter(dirty).map((d) => ({
+              name: d.name,
+              text: d.state.doc.toString(),
+              pos: d.state.selection.main.head,
+            })),
           ),
         );
       } catch {}
@@ -638,7 +651,339 @@ function Code() {
       window.removeEventListener("pagehide", backup);
     };
   }, []);
+  const [liveEntry, watchEntry] = useState("");
+  const nameOf = (d: Doc) => (d.path ? relativeTo(root, d.path) : d.name);
+  const readProject = async (name: string) => {
+    const open = docs.current.find((d) => nameOf(d) === name);
+    if (open) return new Blob([open.state.doc.toString()]);
+    const row = files.find((f) => relativeTo(root, f.path) === name);
+    if (!rt || !row) throw Error("文件不在项目内 / Not in project: " + name);
+    const ref = workspaceRef(rt, row.path);
+    if (+((await rt.fs.stat(ref)).size ?? 0) > 8 * 1024 * 1024)
+      throw Error("Resource > 8 MiB");
+    return new Response(await rt.fs.read(ref)).blob();
+  };
+
+  useEffect(() => {
+    watchEntry("");
+    render("");
+  }, [root, rt]);
+  useEffect(() => {
+    if (!liveEntry || bottom !== "output") return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void projectPage(liveEntry, readProject).then(
+        (html) => {
+          if (live) render(html);
+        },
+        (err) => {
+          if (live) notice(String(err));
+        },
+      );
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [liveEntry, bottom, files, current.state.doc, all.length]);
+  const more = {
+    projectPreview: tool(
+      t("项目实时预览", "Live preview"),
+      t(
+        "使用当前目录相对路径，优先读取未保存的文本。关闭面板查看。",
+        "Use unsaved files with project-relative assets and modules.",
+      ),
+      {
+        entry: [
+          "HTML",
+          current.name.endsWith(".html")
+            ? (nameOf(current) ?? "index.html")
+            : "index.html",
+        ],
+      },
+      async (a) => {
+        const html = await projectPage(a.entry, readProject);
+        watchEntry(a.entry);
+        render(html);
+        setBottom("output");
+        return { entry: a.entry };
+      },
+      "disk",
+    ),
+    changes: tool(
+      t("文件变更集", "File changes"),
+      t(
+        "查看未保存差异。按上方文件编号输入 1,3 处理单个或多个文件。",
+        "List changes, then select tab numbers, e.g. 1,3.",
+      ),
+      {
+        mode: ["操作 / Action", "diff", ["diff", "save", "revert"]],
+        tabs: ["编号 / Tabs", ""],
+        hunks: ["单个文件的差异块序号（按 @@ 顺序） / Hunks e.g. 1,3", ""],
+      },
+      async (a, signal) => {
+        const items = docs.current
+          .map((d, i) => ({ d, i: i + 1 }))
+          .filter(
+            ({ d, i }) =>
+              dirty(d) &&
+              (a.mode === "diff" || a.tabs.split(",").map(Number).includes(i)),
+          );
+        if (a.mode === "diff")
+          return items.map(({ d, i }) => ({
+            tab: i,
+            name: d.name,
+            diff: createPatch(
+              d.name,
+              d.initial?.toString() || "",
+              d.state.doc.toString(),
+            ).slice(0, 18000),
+          }));
+        if (a.hunks && items.length !== 1)
+          throw Error("Choose one tab to apply individual hunks");
+        if (
+          !items.length ||
+          !confirm(a.mode + " · " + items.map((i) => i.d.name).join(", "))
+        )
+          throw Error("Cancelled");
+        const result = [];
+        for (const { d, i } of items) {
+          signal.throwIfAborted();
+          try {
+            const partial = a.hunks
+              ? make(
+                  d.name,
+                  partialText(
+                    d.initial?.toString() ?? "",
+                    d.state.doc.toString(),
+                    a.hunks,
+                    a.mode === "revert",
+                  ),
+                  true,
+                ).initial
+              : undefined;
+            if (a.mode === "save")
+              result.push({
+                tab: i,
+                ...(await save(false, signal, d, partial)),
+              });
+            else {
+              if (!d.initial && !partial) throw Error("No baseline");
+              activate(d);
+              view.current!.dispatch({
+                changes: {
+                  from: 0,
+                  to: d.state.doc.length,
+                  insert: partial ?? d.initial,
+                },
+              });
+              result.push({ tab: i, status: "reverted" });
+            }
+          } catch (e) {
+            result.push({ tab: i, error: String(e) });
+          }
+        }
+        return result;
+      },
+      "disk",
+    ),
+    symbols: tool(
+      t("定义、引用与重构", "Symbols"),
+      t(
+        "将光标置于 JS/TS 标识符内。检查已打开文件及项目内前 150 个源文件。",
+        "Place caret on a JS/TS symbol. Search open tabs and up to 150 project files.",
+      ),
+      {
+        op: [
+          "操作 / Operation",
+          "references",
+          ["references", "definition", "rename", "diagnostics"],
+        ],
+        name: ["新名称 / New name", ""],
+      },
+      async (a, signal) => {
+        const path = "/" + nameOf(current),
+          pos = current.state.selection.main.head;
+        const sources = new Map<string, string>();
+        for (const d of all)
+          if (nameOf(d) && /\.[jt]sx?$/.test(d.name))
+            sources.set("/" + nameOf(d), d.state.doc.toString());
+        for (const f of files
+          .filter((f) => /\.[jt]sx?$/.test(f.path))
+          .slice(0, 150)) {
+          signal.throwIfAborted();
+          const k = relativeTo(root, f.path);
+          if (k && !sources.has("/" + k))
+            sources.set("/" + k, await (await readProject(k)).text());
+        }
+        if (!sources.has(path)) throw Error("Select a JS or TS file");
+        const refs = languageTools(sources, path, pos, a.op, a.name);
+        if (a.op === "diagnostics" || a.op === "references" || !refs.length)
+          return refs;
+        const found = refs.filter((v) => "length" in v);
+        const groups = new Map<Doc, typeof found>();
+        for (const v of found) {
+          const k = v.file.slice(1);
+          if (!docs.current.some((d) => nameOf(d) === k))
+            await visit(files.find((r) => relativeTo(root, r.path) === k)!);
+          const d = docs.current.find((d) => nameOf(d) === k)!;
+          if (d.state.doc.toString() !== sources.get(v.file))
+            throw Error("Document changed");
+          if (a.op === "definition") {
+            activate(d);
+            view.current!.dispatch({
+              selection: { anchor: v.offset },
+              scrollIntoView: true,
+            });
+            return v;
+          }
+          groups.set(d, [...(groups.get(d) ?? []), v]);
+        }
+        for (const [d, edits] of groups) {
+          activate(d);
+          view.current!.dispatch({
+            changes: edits.map((v) => ({
+              from: v.offset,
+              to: v.offset + v.length,
+              insert: v.text,
+            })),
+          });
+        }
+        activate(current);
+        return refs;
+      },
+      "disk",
+    ),
+    git: tool(
+      t("本地 Git", "Local Git"),
+      t(
+        "使用 Web# 在已选工作区运行，提交仅包含已暂存内容。",
+        "Run Git in the chosen workspace. Commit uses the index only.",
+      ),
+      {
+        op: [
+          "Git",
+          "status",
+          [
+            "status",
+            "diff",
+            "staged",
+            "branches",
+            "stage",
+            "unstage",
+            "commit",
+          ],
+        ],
+        file: ["文件相对路径 / Relative file", nameOf(current) ?? ""],
+        hunk: ["暂存或取消暂存第几个 @@ 块 / Hunk · 0 = file", 0],
+        message: ["提交信息 / Message", ""],
+      },
+      async (a, s) => {
+        if (
+          ["stage", "unstage"].includes(a.op) &&
+          (!a.file || !files.some((f) => relativeTo(root, f.path) === a.file))
+        )
+          throw Error("Select an indexed file");
+        const args: Record<string, string[]> = {
+          status: ["status", "--short", "--branch"],
+          diff: ["diff", "--no-ext-diff"],
+          staged: ["diff", "--cached", "--no-ext-diff"],
+          branches: ["branch", "-v"],
+          stage: ["--literal-pathspecs", "add", "--", a.file],
+          unstage: ["--literal-pathspecs", "restore", "--staged", "--", a.file],
+          commit: ["commit", "-m", a.message],
+        };
+        if (["diff", "staged"].includes(a.op) && a.file)
+          args[a.op] = ["--literal-pathspecs", ...args[a.op], "--", a.file];
+        if (a.op === "commit") {
+          if (!a.message.trim()) throw Error("Missing commit message");
+          const diff = await execute(rt, root, "git", args.staged, s);
+          if (
+            diff.status !== "passed" ||
+            !diff.log ||
+            !confirm(diff.log + "\nCommit?")
+          )
+            throw Error("Cancelled");
+        }
+        if (a.hunk && ["stage", "unstage"].includes(a.op)) {
+          const undo = a.op === "unstage",
+            diff = await execute(
+              rt,
+              root,
+              "git",
+              [
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "--no-textconv",
+                ...(undo ? ["--cached"] : []),
+                "--",
+                a.file,
+              ],
+              s,
+            );
+          if (diff.status !== "passed") return diff;
+          const patch = gitPatch(diff.log, a.hunk);
+          return execute(
+            rt,
+            root,
+            "git",
+            ["apply", "--cached", ...(undo ? ["--reverse"] : []), "-"],
+            s,
+            patch,
+          );
+        }
+        return execute(rt, root, "git", args[a.op], s);
+      },
+      "disk",
+    ),
+    projectTasks: tool(
+      t("项目任务", "Project tasks"),
+      t(
+        "留空查看 package.json 中的脚本。输入脚本名称后运行。",
+        "Leave blank to list npm scripts. Set a script name to run.",
+      ),
+      { script: ["Script", ""], filter: ["测试文件 / Test file", ""] },
+      async (a, s) => {
+        const scripts =
+          JSON.parse(await (await readProject("package.json")).text())
+            .scripts ?? {};
+        if (!a.script) return scripts;
+        if (
+          !Object.hasOwn(scripts, a.script) ||
+          !/^[\w:][\w:.-]*$/.test(a.script) ||
+          !/^[-\w./]*$/.test(a.filter)
+        )
+          throw Error("Invalid script or filter");
+        if (!confirm(String(scripts[a.script]))) throw Error("Cancelled");
+        return execute(
+          rt,
+          root,
+          "npm",
+          ["run", a.script, ...(a.filter ? ["--", a.filter] : [])],
+          s,
+        );
+      },
+      "disk",
+    ),
+  };
   useStudio("code", {
+    checkpoint: () => current.state.doc.toString(),
+    restore: (x) =>
+      view.current!.dispatch({
+        changes: { from: 0, to: current.state.doc.length, insert: String(x) },
+      }),
+    locate: (path) => {
+      const line = Number(path.split(" ")[1]);
+      if (line && line <= current.state.doc.lines)
+        view.current!.dispatch({
+          selection: { anchor: current.state.doc.line(line).from },
+          scrollIntoView: true,
+        });
+    },
+    preview: () => document.querySelector(".cm-editor"),
+
     key: current.id,
     version: current.state.doc,
     save: (s) => save(false, s),
@@ -658,6 +1003,7 @@ function Code() {
       };
     },
     commands: {
+      ...more,
       openFile: action(
         "Open via picker",
         async (a) => {
@@ -720,12 +1066,16 @@ function Code() {
     },
   });
 
-  async function save(as = false, signal?: AbortSignal) {
+  async function save(
+    as = false,
+    signal?: AbortSignal,
+    d = current,
+    partial?: EditorState["doc"],
+  ) {
     if (locking.current) throw Error("Busy");
     locking.current = true;
     wait(true);
-    const d = current,
-      doc = d.state.doc;
+    const doc = partial ?? d.state.doc;
     try {
       const blob = new Blob(
         [
@@ -761,6 +1111,7 @@ function Code() {
           if (!picker.showSaveFilePicker) {
             download(blob, d.name);
             notice(L("已请求下载副本", "Download copy requested"));
+            audit("save", "download_requested", !!signal);
             return { status: "download_requested" };
           }
           h = await picker.showSaveFilePicker({ suggestedName: d.name });
@@ -793,13 +1144,18 @@ function Code() {
       }
       d.initial = doc;
       notice(L("已保存 ", "Saved ") + d.name);
+      audit("save", "saved", !!signal);
       return { status: "saved" };
+    } catch (e) {
+      audit("save", outcome(e), !!signal);
+      throw e;
     } finally {
       locking.current = false;
       wait(false);
     }
   }
   function play() {
+    watchEntry("");
     const code = current.state.doc.toString();
     const pre =
       "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:\"><style>body{font:14px/1.6 Consolas,monospace;color:" +
@@ -978,6 +1334,7 @@ function Code() {
             <Play color="#42bf8b" />
           </Icon>
         )}
+        <Tools tools={more} />
       </Header>
       <div className="workspace fill">
         {side && (

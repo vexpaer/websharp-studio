@@ -1,6 +1,17 @@
+import { Tools } from "./actions";
+import { agentWork } from "./agentWork";
+import { reviewMessages } from "./privacyControl";
 import { useStudioTabs } from "./studioTabs";
-import { action, client, closePeers, str, useStudio, studioTurn } from "./studioBridge";
-import {isStudio,catalog} from "./studioTools";
+import {
+  action,
+  client,
+  closePeers,
+  obj,
+  str,
+  useStudio,
+  studioTurn,
+} from "./studioBridge";
+import { isStudio, catalog } from "./studioTools";
 import { pickedRef, pickPath, workspaceRef } from "./workspace";
 import { request } from "./model";
 import { useRef, useState, useEffect, useMemo, useCallback } from "react";
@@ -135,7 +146,10 @@ import "./agent.css";
 
 function getCommands(): readonly [string, string][] {
   return [
-    ["compact", L("压缩历史为摘要，保留原对话", "Compact history into a summary")],
+    [
+      "compact",
+      L("压缩历史为摘要，保留原对话", "Compact history into a summary"),
+    ],
     [
       "swarm",
       L(
@@ -143,8 +157,20 @@ function getCommands(): readonly [string, string][] {
         "Enable Swarm Mode: /swarm [task] or /swarm off",
       ),
     ],
-    ["studio", L("打开应用或配对已有标签页，例如 /studio ppt","Open a tab or pair with /studio ppt or /studio attach CODE")],
-    ["goal", L("固定对话目标，/goal clear 取消", "Pin session goal (/goal clear to remove)")],
+    [
+      "studio",
+      L(
+        "打开应用或配对已有标签页，例如 /studio ppt",
+        "Open a tab or pair with /studio ppt or /studio attach CODE",
+      ),
+    ],
+    [
+      "goal",
+      L(
+        "固定对话目标，/goal clear 取消",
+        "Pin session goal (/goal clear to remove)",
+      ),
+    ],
     ["run", L("执行本地 Shell 命令", "Run a local shell command directly")],
     [
       "cu",
@@ -160,8 +186,17 @@ function getCommands(): readonly [string, string][] {
         "Switch permission mode: /mode ask | auto | full",
       ),
     ],
-    ["diff", L("打开右侧边栏查看代码变更 Diff", "Open code diff review in right sidebar")],
-    ["context", L("打开右侧边栏查看上下文占用详情", "Inspect context window breakdown")],
+    [
+      "diff",
+      L(
+        "打开右侧边栏查看代码变更 Diff",
+        "Open code diff review in right sidebar",
+      ),
+    ],
+    [
+      "context",
+      L("打开右侧边栏查看上下文占用详情", "Inspect context window breakdown"),
+    ],
     ["new", L("开始新对话", "Start a new conversation")],
     ["settings", L("打开设置", "Open Agent settings")],
     ["help", L("查看命令帮助", "Show commands & shortcuts")],
@@ -308,7 +343,10 @@ async function completion(
           content: [
             {
               type: "text",
-              text: "Latest desktop screenshot from computer tool:",
+              text:
+                m.meta.toolName === "studio_invoke"
+                  ? "Studio document preview:"
+                  : "Latest desktop screenshot from computer tool:",
             },
             { type: "image_url", image_url: { url: m.meta.imageDataUrl } },
           ],
@@ -501,8 +539,14 @@ function groupThreadsByTime(threads: Thread[]) {
 
 function Agent() {
   const workTabs = useStudioTabs();
+  const [template, setTemplate] = useState<{ role: string; content: string }[]>(
+    [],
+  );
+  const templateText = (v: typeof template) =>
+    v.map((b) => "[" + b.role.toUpperCase() + "]\n" + b.content).join("\n\n");
   const project = useProject("studio.agent.1", initial),
-    { rt, mode, localAccess, requestGlobal, platform, run, notice, settings } = useApp(),
+    { rt, mode, localAccess, requestGlobal, platform, run, notice, settings } =
+      useApp(),
     { lang, t } = useLang();
 
   const [defaults, setPrefsState] = useState<AgentPrefs>(loadPrefs);
@@ -519,7 +563,9 @@ function Agent() {
     [url, endpoint] = useState(localStorage.getItem("agent.api") || ""),
     [token, auth] = useState(""),
     [model, name] = useState(localStorage.getItem("agent.model") || ""),
-    [toolSetting, setToolSetting] = useState(() => localStorage.getItem("agent.allow")),
+    [toolSetting, setToolSetting] = useState(() =>
+      localStorage.getItem("agent.allow"),
+    ),
     [files, attach] = useState<File[]>([]),
     [dragging, setDragging] = useState(false),
     [pending, ask] = useState<{
@@ -567,16 +613,26 @@ function Agent() {
   const [fullFor, setFullFor] = useState<object>();
   const [desktopFor, setDesktopFor] = useState<object>();
   const cuMode = desktopFor === scope && localAccess === "global";
-  const allow = toolSetting === null ? Boolean(cwd || cuMode) : toolSetting === "on";
-  const prefs = useMemo<AgentPrefs>(() => ({
-    ...defaults,
-    permission: fullFor === scope ? "full" : defaults.permission,
-    computerUseEnabled: cuMode,
-  }), [fullFor, scope, defaults, cuMode]);
+  const allow =
+    toolSetting === null ? Boolean(cwd || cuMode) : toolSetting === "on";
+  const prefs = useMemo<AgentPrefs>(
+    () => ({
+      ...defaults,
+      permission: fullFor === scope ? "full" : defaults.permission,
+      computerUseEnabled: cuMode,
+    }),
+    [fullFor, scope, defaults, cuMode],
+  );
   const [approvalEpoch, resetApprovals] = useState(0);
   const sessionAllowed = useMemo(
     () => new Set<string>(),
-    [scope, prefs.permission, prefs.guardDangerous, prefs.computerUseEnabled, approvalEpoch],
+    [
+      scope,
+      prefs.permission,
+      prefs.guardDangerous,
+      prefs.computerUseEnabled,
+      approvalEpoch,
+    ],
   );
 
   const [models, list] = useState<Model[]>([]),
@@ -637,22 +693,25 @@ function Agent() {
 
   const commands = useMemo(() => getCommands(), [lang]);
 
-  const updatePrefs = useCallback((patch: Partial<AgentPrefs>) => {
-    if (patch.computerUseEnabled !== undefined) {
-      if (patch.computerUseEnabled && toolSetting === "off") return;
-      setDesktopFor(patch.computerUseEnabled ? scope : undefined);
-      return;
-    }
-    if (patch.permission) {
-      setFullFor(patch.permission === "full" ? scope : undefined);
-      if (patch.permission === "full") return;
-    }
-    setPrefsState((prev) => {
-      const next = { ...prev, ...patch };
-      savePrefs(next);
-      return next;
-    });
-  }, [scope, toolSetting]);
+  const updatePrefs = useCallback(
+    (patch: Partial<AgentPrefs>) => {
+      if (patch.computerUseEnabled !== undefined) {
+        if (patch.computerUseEnabled && toolSetting === "off") return;
+        setDesktopFor(patch.computerUseEnabled ? scope : undefined);
+        return;
+      }
+      if (patch.permission) {
+        setFullFor(patch.permission === "full" ? scope : undefined);
+        if (patch.permission === "full") return;
+      }
+      setPrefsState((prev) => {
+        const next = { ...prev, ...patch };
+        savePrefs(next);
+        return next;
+      });
+    },
+    [scope, toolSetting],
+  );
 
   // Subscribe to Computer Use resident worker lifecycle, live screen snapshot & global Esc abort
   useEffect(() => computerUse.onChange(setCuRunning), []);
@@ -662,10 +721,7 @@ function Agent() {
       computerUse.onUserAbort(() => {
         abort.current?.abort();
         notice(
-          L(
-            "已按 Esc 停止桌面接管",
-            "Stopped desktop control (Esc pressed)",
-          ),
+          L("已按 Esc 停止桌面接管", "Stopped desktop control (Esc pressed)"),
         );
       }),
     [],
@@ -698,7 +754,9 @@ function Agent() {
           );
         })
         .catch((e) => {
-          setSyncStatus(L("目录同步失败：", "Folder sync failed: ") + errorText(e));
+          setSyncStatus(
+            L("目录同步失败：", "Folder sync failed: ") + errorText(e),
+          );
         });
     }, 900);
     return () => clearTimeout(timer);
@@ -797,6 +855,7 @@ function Agent() {
 
   const studioEnabled = toolSetting !== "off";
   useEffect(() => {
+    setTemplate([]);
     if (studioEnabled) window.studioClient = client;
     window.addEventListener("studio-revoke", closePeers);
     window.addEventListener("pagehide", closePeers);
@@ -811,7 +870,7 @@ function Agent() {
   const cuEnabled = workspaceToolsActive && cuMode;
   const policy = {
     enabled: workspaceToolsActive,
-    studio:studioEnabled,
+    studio: studioEnabled,
     cwd,
     permission: prefs.permission,
     guardDangerous: prefs.guardDangerous,
@@ -826,7 +885,12 @@ function Agent() {
     const current = live.current;
     return current.scope === scope
       ? current.policy
-      : { ...current.policy, enabled: false, computerUse: false, studio:false };
+      : {
+          ...current.policy,
+          enabled: false,
+          computerUse: false,
+          studio: false,
+        };
   }
   function canAutoConnect() {
     const policy = currentPolicy();
@@ -842,7 +906,7 @@ function Agent() {
         includeSwarm: swarmState.active,
         includeComputerUse: !!rt && cuEnabled,
       }),
-    [rt, workspaceToolsActive, cuEnabled, swarmState.active,studioEnabled],
+    [rt, workspaceToolsActive, cuEnabled, swarmState.active, studioEnabled],
   );
 
   const effectiveModel =
@@ -1021,10 +1085,18 @@ function Agent() {
       );
       if (!items.length)
         throw Error(
-          L("未找到模型，可手动填写模型 ID", "No models found; enter model ID manually"),
+          L(
+            "未找到模型，可手动填写模型 ID",
+            "No models found; enter model ID manually",
+          ),
         );
       list(items);
-      report(L("已获取 " + items.length + " 个模型", `Fetched ${items.length} models`));
+      report(
+        L(
+          "已获取 " + items.length + " 个模型",
+          `Fetched ${items.length} models`,
+        ),
+      );
       const m = items.find((x) => x.id === model) || items[0];
       name(m.id);
       const n =
@@ -1144,10 +1216,13 @@ function Agent() {
     setAtBottom(near);
   }
 
-  useEffect(() => () => {
-    abort.current?.abort();
-    void computerUse.stop();
-  }, [thread.id, rt, cwd]);
+  useEffect(
+    () => () => {
+      abort.current?.abort();
+      void computerUse.stop();
+    },
+    [thread.id, rt, cwd],
+  );
 
   useEffect(() => {
     if (!cuEnabled && computerUse.isRunning) void computerUse.stop();
@@ -1203,12 +1278,17 @@ function Agent() {
       settings();
       return;
     }
-    const picked = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
+    const picked = await pickPath(rt, {
+      kind: "directory",
+      access: "readwrite",
+    });
     if (!picked) return;
     const targetPath = await writeThreadsToDir(rt, picked, project.data);
     setSyncSession(rt);
     updatePrefs({ storageDir: picked });
-    setSyncStatus(t("已迁移并切换保存位置：", "Migrated storage to: ") + targetPath);
+    setSyncStatus(
+      t("已迁移并切换保存位置：", "Migrated storage to: ") + targetPath,
+    );
     notice(
       t(
         "已迁移 " + project.data.length + " 段对话至 " + baseName(picked),
@@ -1222,7 +1302,10 @@ function Agent() {
       settings();
       return;
     }
-    const picked = (await pickPath(rt,{ kind: "directory", access: "readwrite" }));
+    const picked = await pickPath(rt, {
+      kind: "directory",
+      access: "readwrite",
+    });
     if (!picked) return;
     const loaded = await readThreadsFromDir(rt, picked);
     const merged = mergeThreads(project.data, loaded);
@@ -1246,7 +1329,9 @@ function Agent() {
 
   async function handleSyncNow() {
     if (!rt || !canSync) {
-      notice(t("请先重新载入对话目录", "Reconnect the conversation folder first"));
+      notice(
+        t("请先重新载入对话目录", "Reconnect the conversation folder first"),
+      );
       return;
     }
     await writeThreadsToDir(rt, prefs.storageDir, project.data);
@@ -1489,7 +1574,8 @@ function Agent() {
       );
       return;
     }
-    if (toolSetting === "off") return fail(t("请先开启本地工具", "Enable local tools first"));
+    if (toolSetting === "off")
+      return fail(t("请先开启本地工具", "Enable local tools first"));
     updatePrefs({ computerUseEnabled: true });
     openRightSidebar("files");
     notice(
@@ -1522,12 +1608,16 @@ function Agent() {
         : modelRef.current);
     const curRt = rtRef.current;
     const curRoute = nativeRef.current ? curRt : undefined;
+    msgs = await reviewMessages(msgs, signal, curModel);
 
     if (curPrefs.authMode === "gpt") {
       const curAuth = gptAuthRef.current;
       if (!curAuth)
         throw Error(
-          L("请先在设置中登录 ChatGPT 账号", "Please sign in to ChatGPT in Settings"),
+          L(
+            "请先在设置中登录 ChatGPT 账号",
+            "Please sign in to ChatGPT in Settings",
+          ),
         );
       const res = await streamGptCodexCompletion(
         curAuth,
@@ -1578,7 +1668,14 @@ function Agent() {
       instructions: instructionsRef.current,
       defaultModel: curModel,
       complete: (msgs, toolsList, signal, paintCb, modelOverride) =>
-        runCompletion(msgs, toolsList, signal, paintCb, undefined, modelOverride),
+        runCompletion(
+          msgs,
+          toolsList,
+          signal,
+          paintCb,
+          undefined,
+          modelOverride,
+        ),
     };
   }
 
@@ -1660,7 +1757,11 @@ function Agent() {
         return;
       }
       if (!overridePrompt) input("");
-      const launch = studioTurn(new AbortController().signal, canAutoConnect, workTabs.open);
+      const launch = studioTurn(
+        new AbortController().signal,
+        canAutoConnect,
+        workTabs.open,
+      );
       try {
         const result = (await launch.call(
           what === "attach" ? "studio_attach" : "studio_open",
@@ -1770,7 +1871,8 @@ function Agent() {
             ),
           );
         }
-        if (toolSetting === "off") return fail(t("请先开启本地工具", "Enable local tools first"));
+        if (toolSetting === "off")
+          return fail(t("请先开启本地工具", "Enable local tools first"));
         startDesktop = true;
         updatePrefs({ computerUseEnabled: true });
         openRightSidebar("files");
@@ -1829,10 +1931,13 @@ function Agent() {
         }
       }
       if (cmd === "/run" && !arg)
-        return fail(t("请在命令后输入内容", "Please enter a command after /run"));
+        return fail(
+          t("请在命令后输入内容", "Please enter a command after /run"),
+        );
     }
 
     const raw = effectiveRaw;
+    if (template.length) setTemplate([]);
     const directRun = draft.startsWith("/run ");
     const direct = directRun;
     if (direct && files.length)
@@ -1853,7 +1958,10 @@ function Agent() {
     }
     if (files.reduce((n, f) => n + f.size, 0) > 256000)
       throw Error(
-        t("附件总大小请控制在 250 KB 以内", "Keep total attachments under 250 KB"),
+        t(
+          "附件总大小请控制在 250 KB 以内",
+          "Keep total attachments under 250 KB",
+        ),
       );
 
     const content =
@@ -1927,11 +2035,12 @@ function Agent() {
         const curRt = rtRef.current;
         const current = currentPolicy();
         const curWsTools = current.enabled;
-        const curCu = (startDesktop && live.current.scope === scope) || current.computerUse;
+        const curCu =
+          (startDesktop && live.current.scope === scope) || current.computerUse;
         startDesktop = false;
         const turnTools = getActiveTools({
           includeWorkspace: curWsTools,
-          includeStudio:current.studio,
+          includeStudio: current.studio,
           includeSubagent: true,
           includeSwarm: activateSwarmForTurn,
           includeComputerUse: !!curRt && curCu,
@@ -1988,7 +2097,8 @@ function Agent() {
         setStreamReason("");
 
         if (!msg.tool_calls?.length) {
-          const swarmWorkers = swarmRuntimeRef.current?.getState().workers || [];
+          const swarmWorkers =
+            swarmRuntimeRef.current?.getState().workers || [];
           const hasSwarmSummary =
             activateSwarmForTurn && swarmWorkers.length > 0;
           messages.push({
@@ -2034,9 +2144,7 @@ function Agent() {
                 },
               ];
             }
-            return prev.map((x) =>
-              x.id === call.id ? { ...x, ...patch } : x,
-            );
+            return prev.map((x) => (x.id === call.id ? { ...x, ...patch } : x));
           });
         };
 
@@ -2047,7 +2155,11 @@ function Agent() {
 
         const runOneCall = async (
           call: Tool,
-        ): Promise<{ resultText: string; meta: Msg["meta"]; extraDiffs?: DiffInfo[] }> => {
+        ): Promise<{
+          resultText: string;
+          meta: Msg["meta"];
+          extraDiffs?: DiffInfo[];
+        }> => {
           ctrl.signal.throwIfAborted();
           const stepStart = performance.now();
           const callName = call.function.name;
@@ -2084,7 +2196,10 @@ function Agent() {
               status: "running",
               startedAt: stepStart,
               subagentId: subId,
-              output: L(`正在运行子代理「${role}」…`, `Running subagent "${role}"…`),
+              output: L(
+                `正在运行子代理「${role}」…`,
+                `Running subagent "${role}"…`,
+              ),
             });
 
             const patchSub = (patch: Partial<SubagentRun>) => {
@@ -2112,7 +2227,9 @@ function Agent() {
                 signal: ctrl.signal,
                 onUpdate: (p) => {
                   patchSub({
-                    ...(p.streamText !== undefined ? { streamText: p.streamText } : {}),
+                    ...(p.streamText !== undefined
+                      ? { streamText: p.streamText }
+                      : {}),
                     ...(p.streamReasoning !== undefined
                       ? { streamReasoning: p.streamReasoning }
                       : {}),
@@ -2267,18 +2384,23 @@ function Agent() {
               (resolve) => {
                 const cancel = () => resolve("deny");
                 ctrl.signal.addEventListener("abort", cancel, { once: true });
-                ask({ call, resolve: (value) => {
-                  ctrl.signal.removeEventListener("abort", cancel);
-                  resolve(value);
-                } });
+                ask({
+                  call,
+                  resolve: (value) => {
+                    ctrl.signal.removeEventListener("abort", cancel);
+                    resolve(value);
+                  },
+                });
               },
             );
             ask(undefined);
             const after = currentPolicy();
-            ok = decision !== "deny" &&
+            ok =
+              decision !== "deny" &&
               before.sessionAllowed === after.sessionAllowed &&
               decideTool(after, call, "main") !== "deny";
-            if (ok && decision === "session") after.sessionAllowed.add(callName);
+            if (ok && decision === "session")
+              after.sessionAllowed.add(callName);
           }
           ctrl.signal.throwIfAborted();
 
@@ -2299,11 +2421,18 @@ function Agent() {
                 startedAt: performance.now(),
               });
               const response = await studio.call(callName, args);
-              const raw = JSON.stringify(response);
+              const picture =
+                callName === "studio_invoke" && args.command === "snapshot"
+                  ? (response as any)?.result?.previewDataUrl
+                  : undefined;
+              const raw = JSON.stringify(response, (k, v) =>
+                picture && k === "previewDataUrl" ? undefined : v,
+              );
               resultText =
                 raw.length > 56000
                   ? JSON.stringify({
                       target: (response as any).target,
+                      change: (response as any).change,
                       partial: true,
                       preview: raw.slice(0, 48000),
                     })
@@ -2312,6 +2441,7 @@ function Agent() {
                 kind: "tool",
                 toolName: callName,
                 ok: true,
+                imageDataUrl: picture,
                 durationMs: performance.now() - stepStart,
               };
               updateLive(call, {
@@ -2473,6 +2603,11 @@ function Agent() {
     }
   }
 
+  const more = agentWork(thread.messages, (s) => {
+    if (prompt || busy)
+      throw Error("Finish the current task or clear the draft first");
+    input(s);
+  });
   useStudio("agent", {
     key: thread.id,
     version: prompt,
@@ -2483,7 +2618,21 @@ function Agent() {
         "text: stage a task for user review, never auto-run",
         (a) => {
           if (prompt || busy) throw Error("Agent already has work");
-          input(str(a.text));
+          const blocks = Array.isArray(a.messages)
+            ? a.messages.map((v) => {
+                const b = obj(v);
+                return { role: str(b.role, 20), content: str(b.content) };
+              })
+            : [];
+          if (
+            blocks.length &&
+            blocks.every((b) =>
+              ["system", "assistant", "user"].includes(b.role),
+            )
+          ) {
+            setTemplate(blocks);
+            input(templateText(blocks));
+          } else input(str(a.text));
         },
       ),
       stop: action(
@@ -2498,7 +2647,10 @@ function Agent() {
   // SVG Context Ring math (24x24, r=9, C=56.548)
   const RING_R = 8.5;
   const RING_C = 2 * Math.PI * RING_R;
-  const ringFrac = Math.min(1, Math.max(0, contextInfo.totalTokens / contextInfo.limit));
+  const ringFrac = Math.min(
+    1,
+    Math.max(0, contextInfo.totalTokens / contextInfo.limit),
+  );
   const ringOffset = RING_C * (1 - ringFrac);
   const ringStroke =
     contextInfo.pct >= 90
@@ -2589,6 +2741,7 @@ function Agent() {
         >
           <Settings2 />
         </Icon>
+        <Tools tools={more} />
       </Header>
 
       <div className="agentDesk fill">
@@ -3077,6 +3230,31 @@ function Agent() {
               canRevert={!!rt}
             />
 
+            {template.length > 0 && prompt === templateText(template) && (
+              <details className="stagedPrompt">
+                <summary>
+                  {t(
+                    "模板分块 · 以用户消息发送",
+                    "Template blocks · sent as user content",
+                  )}
+                </summary>
+                {template.map((b, i) => (
+                  <label key={i}>
+                    {b.role}
+                    <textarea
+                      value={b.content}
+                      onChange={(e) => {
+                        const next = template.map((x, j) =>
+                          i === j ? { ...x, content: e.target.value } : x,
+                        );
+                        setTemplate(next);
+                        input(templateText(next));
+                      }}
+                    />
+                  </label>
+                ))}
+              </details>
+            )}
             <div className="composer">
               {!!menu.length && (
                 <div className="commandBox" role="listbox">
@@ -3694,7 +3872,12 @@ function Agent() {
       )}
     </div>
   );
-  return <>{workTabs.view}{chat}</>;
+  return (
+    <>
+      {workTabs.view}
+      {chat}
+    </>
+  );
 }
 
 mount("agent", Agent);

@@ -8,7 +8,6 @@ export const catalog = [
   "index",
   "privacy",
   "agent",
-  "quest",
 ] as const;
 const text = { type: "string" },
   input = {
